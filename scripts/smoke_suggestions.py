@@ -118,10 +118,53 @@ async def check(origin):
         trace = await events(client, "/api/genie/chat", token, {"text": "hi want to eat sweet under ₹1"})
         assert last_event(trace, "suggestions") is None and last_event(trace, "preview") is None
         assert "couldn’t find a dessert" in last_event(trace, "message")["text"]
+
+        token = await mint()
+
+        async def chat(text):
+            trace = await events(client, "/api/genie/chat", token, {"text": text})
+            assert last_event(trace, "error") is None and last_event(trace, "order") is None
+            return trace
+
+        trace = await chat("sweet")
+        floor = min(card["price"] for card in last_event(trace, "suggestions")["items"])
+        trace = await chat("Something cheaper")
+        assert f"₹{floor} is already the lowest price" in last_event(trace, "message")["text"]
+        assert all(card["price"] == floor for card in last_event(trace, "suggestions")["items"])
+        trace = await chat("i want to eat somthing spicy")
+        assert last_event(trace, "suggestions")["items"]
+        trace = await chat("with any bdegt")
+        assert "budget cap removed" in last_event(trace, "message")["text"]
+        picks = last_event(trace, "suggestions")["items"]
+        for item in picks:
+            response = await client.get(f"/api/restaurants/{item['restaurant_id']}/menu",
+                                        headers={"Authorization": f"Bearer {token}"})
+            response.raise_for_status()
+            dish = next(dish for dish in response.json()["dishes"] if dish["id"] == item["dish_id"])
+            assert dish["spice_level"] >= 3 and dish["veg_type"] == "veg" and "peanut" not in dish["allergens"]
+        trace = await chat("Which of those is fastest?")
+        fastest = min(picks, key=lambda card: card["eta_minutes"])
+        assert fastest["name"] in last_event(trace, "message")["text"]
+        trace = await chat("And the allergens?")
+        assert fastest["name"] in last_event(trace, "message")["text"]
+        assert "Listed allergen tags" in last_event(trace, "message")["text"]
+
+        token = await mint(budget=1)
+        trace = await chat("i want to eat somthing spicy")
+        assert last_event(trace, "suggestions") is None
+        assert "Any budget" in last_event(trace, "replies")["items"]
+        trace = await chat("with any bdegt")
+        choice = last_event(trace, "suggestions")["items"][0]
+        trace = await events(client, "/api/genie/chat", token, {
+            "action": "select_suggestion", "dish_id": choice["dish_id"],
+        })
+        assert last_event(trace, "preview")["cart"]["total"] == choice["price"] > 1
+        assert last_event(trace, "order") is None
     print("Starter cards, chat options, and photo metadata for exact-dish previews passed.")
     print("Casual typo, budget follow-up, and retained spice, diet, and allergen constraints passed.")
     print("Catalog facts, multi-turn allergen questions, and read-only cart state passed.")
     print("Sweet cravings, non-repeating dessert follow-ups, and the no-match dessert response passed.")
+    print("Lowest-price explanation, typo recovery, and budget removal after an empty search passed.")
 
 
 if __name__ == "__main__":

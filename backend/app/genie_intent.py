@@ -8,6 +8,10 @@ NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
 NUMBER = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
 CUISINES = ("South Indian", "North Indian", "Chinese", "Seafood", "Street Food", "Healthy")
 DESSERT_NAMES = {"gulab jamun", "rasmalai", "fruit custard", "chocolate brownie", "peanut chikki"}
+BUDGET_WAIVER = re.compile(
+    r"\b(?:(?:with )?(?:any|no|unlimited) budget|(?:budget|price) (?:doesn't|does not) matter|"
+    r"(?:ignore|remove) (?:the |my )?budget|no price limit|without (?:a |the )?budget)\b"
+)
 ALLERGENS = {
     "peanut": r"peanuts?", "tree_nut": r"tree[ -]?nuts?", "dairy": r"dairy|milk",
     "gluten": r"gluten|wheat", "soy": r"soy|soya", "egg": r"eggs?",
@@ -22,8 +26,10 @@ class Intent:
     restaurant: str = ""
     cuisine: str = ""
     total: int | None = None
+    any_budget: bool = False
     eta: int | None = None
     spice: int | None = None
+    max_spice: int | None = None
     diet: str | None = None
     allergens: tuple[str, ...] = ()
     dessert: bool = False
@@ -38,17 +44,25 @@ def read_number(value: str) -> int:
     return int(value) if value.isdigit() else NUMBERS[value]
 
 
-def parse_intent(text: str, profile: dict) -> Intent:
+def normalize_chat(text: str) -> str:
     text = " ".join(text.lower().replace("’", "'").split())
     text = re.sub(r"^(?:hi|hey|hello)(?:\s+genie\b)?[,.! ]+", "", text)
     text = re.sub(r"\bwanna\b", "want to", text)
     text = re.sub(r"\b(?:foof|fodd|fod)\b", "food", text)
     text = re.sub(r"\b(?:spciy|spcy|spicey)\b", "spicy", text)
-    result = Intent()
+    text = re.sub(r"\b(?:somthing|somthng|someting|sumthing|smth)\b", "something", text)
+    return re.sub(r"\b(?:bdegt|budegt|buget|budgt|bugdet|bdget)\b", "budget", text)
+
+
+def parse_intent(text: str, profile: dict) -> Intent:
+    text = normalize_chat(text)
+    result = Intent(any_budget=bool(BUDGET_WAIVER.search(text)))
+    text = BUDGET_WAIVER.sub("", text).strip(" ,.?!")
     budget = re.search(r"(under|below|up to|within|max(?:imum)?|budget(?: of)?)\s*(?:₹\s*|rs\.?\s*)?(\d+)(?![\d\s]*min)", text)
     eta = re.search(r"\b(\d+)\s*(?:min(?:ute)?s?)\b", text)
     if budget:
         result.total = max(0, int(budget[2]) - (budget[1] in {"under", "below"}))
+        result.any_budget = False
     if eta:
         result.eta = int(eta[1])
     sweets = re.sub(r"\b(?:(?:no|without|not) (?:desserts?|sweets?)|sweet and sour)\b", " ", text)
@@ -120,7 +134,7 @@ def parse_intent(text: str, profile: dict) -> Intent:
         r"jain|vegetarian|veg|eggetarian|light|healthy|extra|very|spicy|milder|less|"
         r"nice|dinner|lunch|food|meal|desserts?|sweets?|show|find|suggest|recommend|browse|"
         r"swap|replace|paneer for something|with|and|to|now|can|could|you|some|option|options|"
-        r"suggestions|recommendations|dishes|restaurants|good|tasty|eat|instead)\b", " ", cleaned
+        r"suggestions|recommendations|dishes|restaurants|good|tasty|eat|instead|anything)\b", " ", cleaned
     )
     cleaned = re.sub(r"[^a-z\s]", " ", cleaned)
     result.query = " ".join(word.removesuffix("s") if word in {"biryanis", "dosas", "samosas"}
@@ -134,29 +148,42 @@ def parse_intent(text: str, profile: dict) -> Intent:
     return result
 
 
-def refine_suggestions(text: str, previous: Intent, cards: list[dict], cart_total: int) -> Intent | None:
-    text = text.casefold().strip(" .?!")
-    if re.fullmatch(r"(?:show me |any |something )?(?:cheaper|more affordable)(?: options| ones)?", text):
-        return replace(previous, total=cart_total + min(card["price"] for card in cards) * previous.quantity - 1)
-    if re.fullmatch(r"(?:show me |any |something )?(?:faster|quicker)(?: options| ones)?", text):
-        return replace(previous, eta=max(0, min(card["eta_minutes"] for card in cards) - 1))
-    budget = re.fullmatch(r"(?:(?:how about|what about|try) )?under\s*(?:₹\s*|rs\.?\s*)?(\d+)", text)
+def search_follow_up(text: str) -> str:
+    text = normalize_chat(text).strip(" .?!")
+    if re.fullmatch(r"(?:(?:show me|any|something|anything) )?(?:cheaper|more affordable)(?: options| ones)?", text):
+        return "cheaper"
+    if re.fullmatch(r"(?:(?:show me|any|something|anything) )?(?:faster|quicker)(?: options| ones)?", text):
+        return "faster"
+    if BUDGET_WAIVER.fullmatch(text):
+        return "any_budget"
+    if re.fullmatch(r"(?:show me )?(?:more (?:options|ideas)|what else|anything else)", text):
+        return "more"
+    return ""
+
+
+def refine_suggestions(text: str, previous: Intent) -> Intent | None:
+    text = normalize_chat(text).strip(" .?!")
+    budget = re.fullmatch(r"(?:(?:how about|what about|try|anything|make it) )?(under|within|up to)\s*(?:₹\s*|rs\.?\s*)?(\d+)", text)
     if budget:
-        return replace(previous, total=max(0, int(budget[1]) - 1))
+        return replace(previous, total=max(0, int(budget[2]) - (budget[1] == "under")), any_budget=False, browse=True)
     speed = re.fullmatch(r"(?:(?:how about|what about|try) )?(?:under|within)\s+(\d+)\s*(?:min(?:ute)?s?)", text)
     if speed:
-        return replace(previous, eta=int(speed[1]))
+        return replace(previous, eta=int(speed[1]), browse=True)
+    if previous.browse and re.fullmatch(r"(?:show me |any |something |make it )?(?:milder|less spicy|not spicy)(?: options| ones)?", text):
+        return replace(previous, spice=None, max_spice=2, less_spicy=False, browse=True)
     avoid = re.fullmatch(r"(?:(?:what about|how about|make it) )?(?:without|no) (.+)", text)
     if avoid:
         allergens = tuple(name for name, pattern in ALLERGENS.items() if re.fullmatch(pattern, avoid[1]))
         if allergens:
-            return replace(previous, allergens=tuple(sorted(set(previous.allergens) | set(allergens))))
+            return replace(previous, allergens=tuple(sorted(set(previous.allergens) | set(allergens))), browse=True)
     return None
 
 
 def item_matches(dish: dict, intent: Intent, profile: dict) -> bool:
     requested = {"diet": intent.diet or "nonveg", "allergens": list(intent.allergens)}
     if not compatible(dish, requested) or not compatible(dish, profile):
+        return False
+    if intent.max_spice is not None and dish["spice_level"] > intent.max_spice:
         return False
     if intent.dessert and dish["name"].split(" (", 1)[0].casefold() not in DESSERT_NAMES:
         return False

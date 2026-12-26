@@ -8,7 +8,9 @@ Choose **Try a demo** for a temporary vegetarian Bengaluru profile. The demo min
 
 The chat opens with **Suggested for you**, a selection of catalog dishes that fit your city, diet, allergens, and remaining budget. Try “I want something sweet,” then tap **More options** or say “without dairy” to keep refining the dessert search. Tap a dish to add it and review the cart. On the home menu, each restaurant has one card per dish name with a picker for its catalog versions. Each dish name has its own illustrative food photo.
 
-You can also ask catalog questions without changing your cart. Try “How much is Mysore Masala Dosa?”, “And the allergens?”, or “Is Chaat Hub 1 open?” Genie reads the imported menus, prices, hours and tags. For an unfamiliar dish phrase, Gemini can help resolve the name before Genie looks up the matching facts.
+You can also ask catalog questions without changing your cart. Try “Which of those is fastest?”, “And the allergens?”, or “Is Chaat Hub 1 open?” Genie reads the imported menus, prices, hours and tags. Gemini can interpret unfamiliar wording using the current catalog vocabulary and recent picks. The app looks up factual answers in the database and checks preferences again when you select a dish.
+
+Say “any budget” to remove the cap from the current search, including after an empty result. Your saved budget, diet, and allergen preferences stay in place. If you ask for a cheaper or faster option and the list already contains the best match, Genie tells you the lowest available price or shortest estimated delivery.
 
 Try “order a dosa,” then “make it two,” and confirm the updated preview. The tracker runs through five simulated delivery stages.
 

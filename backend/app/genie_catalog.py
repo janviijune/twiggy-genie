@@ -38,6 +38,40 @@ def catalog_names(rows: list[dict], text: str, key: str) -> list[str]:
     return [name for _, name in sorted(matches)]
 
 
+def catalog_vocabulary(city: str) -> dict:
+    with database_session() as database:
+        rows = database.execute(
+            "SELECT DISTINCT split_part(d.name, ' (', 1) AS dish, r.cuisine "
+            "FROM dishes d JOIN restaurants r ON r.id = d.restaurant_id WHERE r.city = %s",
+            (city,),
+        ).fetchall()
+    return {"dishes": sorted({row["dish"] for row in rows}), "cuisines": sorted({row["cuisine"] for row in rows})}
+
+
+def suggested_dish_answer(text: str, profile: dict, cards: list[dict], topic: dict) -> tuple[str, dict] | None:
+    question = catalog_terms(text)
+    if not cards or not re.match(r"(?:which|what|how|does|is|tell me|and)\b", question):
+        return None
+    if re.search(r"\b(?:of (?:these|those|them)|among (?:these|those|them)|these options)\b", question):
+        if re.search(r"\b(?:fastest|quickest|faster|sooner)\b", question):
+            pick = min(cards, key=lambda dish: dish["eta_minutes"])
+            return (f"Of those picks, {pick['name']} from {pick['restaurant_name']} has the shortest "
+                    f"estimated delivery time at {pick['eta_minutes']} minutes.", {"dish_id": pick["dish_id"], "city": profile["city"]})
+        if re.search(r"\b(?:cheapest|cheaper|lowest price|least expensive)\b", question):
+            pick = min(cards, key=lambda dish: dish["price"])
+            return (f"Of those picks, {pick['name']} from {pick['restaurant_name']} has the lowest "
+                    f"price at ₹{pick['price']:,}.", {"dish_id": pick["dish_id"], "city": profile["city"]})
+    reference = re.search(r"\b(?:the )?(first|second|third|last) (?:one|pick|dish|option)\b", question)
+    if reference:
+        index = {"first": 0, "second": 1, "third": 2, "last": len(cards) - 1}[reference[1]]
+        if index < len(cards):
+            return catalog_answer(f"{text} {cards[index]['dish_id']}", profile, {})
+    if not (topic.get("dish_id") or topic.get("dishes")) and re.fullmatch(r"(?:and )?(?:the )?allergens", question):
+        identifiers = " ".join(card["dish_id"] for card in cards)
+        return catalog_answer(f"{text} {identifiers}", profile, {})
+    return None
+
+
 def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tuple[str, dict]:
     question = catalog_terms(text)
     explicit_city = next((city for city in CITY_CENTERS if re.search(rf"\b{city.casefold()}\b", question)), None)
@@ -85,7 +119,7 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
     if re.search(r"\b(?:calories|calorie|nutrition|nutritional|protein|ingredients|recipe|healthy|healthiest|what s in|what is in)\b", question):
         return "The catalog shares dish names, prices, spice levels, diet tags and listed allergens. It doesn’t include nutrition, recipes or full ingredient lists.", topic
     dish_names = catalog_names(dishes, question, "name")
-    dish_id = re.search(r"\bd\d{4}\b", question)
+    dish_ids = re.findall(r"\bd\d{4}\b", question)
     if not dish_names and hint:
         dish_names = catalog_names(dishes, catalog_terms(hint), "name")
     if not dish_names:
@@ -93,14 +127,16 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
         if category:
             dish_names = sorted({row["name"].split(" (", 1)[0] for row in dishes
                                  if re.search(rf"\b{category[1]}\b", catalog_terms(row["name"]))})
-    if not dish_names and not dish_id and re.search(r"\b(?:it|they|that|those|and)\b", question):
+    if not dish_names and not dish_ids and re.search(r"\b(?:it|they|that|those|and)\b", question):
+        if topic.get("dish_id"):
+            dish_ids = [topic["dish_id"].casefold()]
         dish_names = topic.get("dishes", [])
 
     intent = parse_intent(text, profile)
-    broad_menu = not (dish_names or dish_id or names) and bool(
+    broad_menu = not (dish_names or dish_ids or names) and bool(
         intent.cuisine or intent.dessert or re.search(r"\b(?:dishes|meals|food|options|cheapest|quickest)\b", question)
     )
-    if not (dish_names or dish_id or names or broad_menu):
+    if not (dish_names or dish_ids or names or broad_menu):
         open_places = [row for row in selected if row["is_open"]]
         if re.search(r"\bcuisines?\b", question):
             cuisines = ", ".join(sorted({row["cuisine"] for row in open_places}))
@@ -112,9 +148,10 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
         return f"Which dish or restaurant in {city or 'the catalog'} should I look up?", {"city": city}
 
     places = {row["id"]: row for row in selected}
-    if dish_names or dish_id:
-        matches = [row for row in dishes if row["name"].split(" (", 1)[0] in dish_names
-                   or dish_id and row["id"].casefold() == dish_id[0]]
+    if dish_ids:
+        matches = [row for row in dishes if row["id"].casefold() in dish_ids]
+    elif dish_names:
+        matches = [row for row in dishes if row["name"].split(" (", 1)[0] in dish_names]
     else:
         matches = dishes
     if not names:
@@ -142,7 +179,7 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
         matches.sort(key=lambda row: row["prep_minutes"] + travel_minutes(places[row["restaurant_id"]], profile))
     for dish in matches:
         name = dish["name"].split(" (", 1)[0]
-        if name in seen:
+        if name in seen and not dish_ids:
             continue
         seen.add(name)
         restaurant = places[dish["restaurant_id"]]
@@ -165,4 +202,7 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
             break
     if allergens_question:
         facts.append("Allergen tags can vary by restaurant. The catalog doesn’t include cross-contact information.")
-    return "Here’s what I found in the catalog:\n\n" + "\n\n".join(facts), {"dishes": dish_names or sorted(seen), "restaurants": names, "city": city}
+    topic = {"dishes": dish_names or sorted(seen), "restaurants": names, "city": city}
+    if len(dish_ids) == 1:
+        topic = {"dish_id": dish_ids[0], "city": city}
+    return "Here’s what I found in the catalog:\n\n" + "\n\n".join(facts), topic
