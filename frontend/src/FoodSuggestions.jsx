@@ -40,20 +40,21 @@ export function AddedDish({ item, quantity }) {
   </figure>;
 }
 
-export function FoodSuggestions({ items, busy, onSelect, heading }) {
+export function FoodSuggestions({ items, busy, onSelect, heading, quantities }) {
   return <section className="suggestion-list" aria-label={heading}>
     {heading && <h3 className="chat-suggestion-title">{heading}</h3>}
     <ul className="food-grid">
       {items.map((item) => <li key={item.dish_id}>
-        <button className="food-card" type="button" disabled={busy} onClick={() => onSelect(item)} aria-label={`Add ${item.name} to cart`}>
+        <button className="food-card" type="button" disabled={busy || quantities?.[item.dish_id] >= 99} onClick={() => onSelect(item)} aria-label={`Add ${item.name} to cart`}>
           <img src={foodPhoto(item)} alt="" loading="lazy" decoding="async" width="320" height="180" />
           <span className="food-card-body">
             <strong>{item.name}</strong>
             <span className="food-restaurant">{item.restaurant_name}</span>
+            {quantities?.[item.dish_id] > 0 && <span className="food-in-cart">{quantities[item.dish_id]} in cart</span>}
             <span className="food-card-meta">
               <span className="food-price">{money.format(item.price)}</span>
               <span className="food-time"><Clock3 size={13} /> {item.eta_minutes} min</span>
-              <Plus size={16} className="food-add" />
+              {quantities ? <span className="menu-add"><Plus size={14} /> Add</span> : <Plus size={16} className="food-add" />}
             </span>
           </span>
         </button>
