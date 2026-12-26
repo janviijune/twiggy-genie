@@ -12,8 +12,8 @@ async def check(origin):
     async with httpx.AsyncClient(base_url=origin, timeout=25) as client:
         profile = {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 500}
 
-        async def mint():
-            response = await client.post("/api/eval/token", json=profile)
+        async def mint(**overrides):
+            response = await client.post("/api/eval/token", json={**profile, **overrides})
             response.raise_for_status()
             return response.json()["token"]
 
@@ -60,7 +60,7 @@ async def check(origin):
         trace = await events(client, "/api/genie/chat", token, {"text": "want to eat spicy foof"})
         spicy = last_event(trace, "suggestions")["items"]
         assert spicy and last_event(trace, "preview") is None
-        assert last_event(trace, "replies")["items"] == ["Something cheaper", "Something faster"]
+        assert last_event(trace, "replies")["items"] == ["Something cheaper", "Something faster", "More options"]
         assert spicy[0]["name"] in last_event(trace, "message")["text"]
         trace = await events(client, "/api/genie/chat", token, {"text": "under ₹300"})
         refined = last_event(trace, "suggestions")["items"]
@@ -99,9 +99,29 @@ async def check(origin):
         current = await client.get("/api/genie/state", headers=headers)
         current.raise_for_status()
         assert current.json()["preview"]["confirmation_id"] == preview["confirmation_id"]
+
+        token = await mint(city="Pune")
+        trace = await events(client, "/api/genie/chat", token, {"text": "hi want to eat sweet"})
+        desserts = last_event(trace, "suggestions")["items"]
+        assert desserts and all(item["cuisine"] == "Desserts" for item in desserts)
+        assert "chilli paneer" not in last_event(trace, "message")["text"].casefold()
+        assert last_event(trace, "preview") is None and last_event(trace, "order") is None
+        trace = await events(client, "/api/genie/chat", token, {"text": "what else?"})
+        more = last_event(trace, "suggestions")
+        if more:
+            assert all(item["cuisine"] == "Desserts" for item in more["items"])
+            assert not {item["name"].split(" (")[0] for item in desserts}.intersection(
+                item["name"].split(" (")[0] for item in more["items"]
+            )
+        else:
+            assert last_event(trace, "outcome") == {"kind": "refused"}
+        trace = await events(client, "/api/genie/chat", token, {"text": "hi want to eat sweet under ₹1"})
+        assert last_event(trace, "suggestions") is None and last_event(trace, "preview") is None
+        assert "couldn’t find a dessert" in last_event(trace, "message")["text"]
     print("Starter cards, chat options, and photo metadata for exact-dish previews passed.")
     print("Casual typo, budget follow-up, and retained spice, diet, and allergen constraints passed.")
     print("Catalog facts, multi-turn allergen questions, and read-only cart state passed.")
+    print("Sweet cravings, non-repeating dessert follow-ups, and the no-match dessert response passed.")
 
 
 if __name__ == "__main__":

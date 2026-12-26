@@ -1,18 +1,26 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, MapPin, Search, Star } from "lucide-react";
-import { FoodSuggestions, welcomePhoto } from "./FoodSuggestions";
+import { FoodSuggestions, dishName, welcomePhoto } from "./FoodSuggestions";
 import { api } from "./api";
 
 function RestaurantMenu({ restaurant, dishes, busy, onAdd, quantities }) {
   const [expanded, setExpanded] = useState(false);
+  const byName = new Map();
+  for (const dish of dishes) {
+    const name = dishName(dish.name);
+    if (!byName.has(name)) byName.set(name, []);
+    byName.get(name).push(dish);
+  }
+  const groups = [...byName.values()].map((variants) => variants.sort((left, right) => left.price - right.price));
+  const visible = expanded ? groups : groups.slice(0, 3);
   return <section className="restaurant-menu">
     <div className="restaurant-heading">
       <div><h3>{restaurant.name}</h3><p>{restaurant.cuisine}</p></div>
       <span className="restaurant-rating" aria-label={`Rating ${restaurant.rating} out of 5`}><Star size={15} />{restaurant.rating.toFixed(1)}</span>
     </div>
-    <FoodSuggestions items={expanded ? dishes : dishes.slice(0, 3)} busy={busy} onSelect={onAdd} quantities={quantities} />
-    {dishes.length > 3 && <button className="text-button restaurant-expand" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-      {expanded ? "Show fewer dishes" : `See all ${dishes.length} dishes`} <ChevronDown size={16} />
+    <FoodSuggestions groups={visible} busy={busy} onSelect={onAdd} quantities={quantities} />
+    {groups.length > 3 && <button className="text-button restaurant-expand" type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      {expanded ? "Show fewer dishes" : `See all ${groups.length} dishes`} <ChevronDown size={16} />
     </button>}
   </section>;
 }

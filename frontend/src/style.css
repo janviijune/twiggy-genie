@@ -70,6 +70,9 @@ html:has(.chat-panel[open]) { overflow: hidden; overflow-anchor: none; }
 .tool-card .tool-error { color: #963850; }
 .tool-icon { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 8px; color: var(--berry); background: var(--blush); }
 .tool-detail { opacity: .9; padding: 0 12px 9px 12px; overflow: hidden; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.genie-activity { color: var(--muted); font-size: 13px; }
+.genie-activity summary { cursor: pointer; width: fit-content; }
+.genie-activity .tool-card { margin-top: 5px; }
 .preview { border: 1px solid #edb6cd; background: #fff2f7; border-radius: 15px; padding: 16px; margin: 10px 0; max-width: 475px; }
 .preview-title, .preview-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .preview-title h3 { font-weight: 750; }
@@ -231,6 +234,9 @@ legend { margin-bottom: 6px; }
 .starter-visual svg { position: absolute; top: -6px; right: -7px; color: var(--berry); fill: #ffe7f0; }
 .chat-suggestion-title { margin: 0 0 7px; }
 .food-card { transition: border-color .18s, box-shadow .18s; }
+.menu-variant-card { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.menu-variant-card .food-card { height: auto; flex: 1; }
+.dish-variant { width: 100%; min-width: 0; min-height: 36px; border: 1px solid #f1dbe4; border-radius: 9px; padding: 3px 5px; background: var(--paper); color: var(--ink); font-size: 13px; }
 .added-dish {
   display: grid;
   grid-template-columns: minmax(95px, 34%) minmax(0, 1fr);

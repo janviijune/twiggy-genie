@@ -7,6 +7,7 @@ NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
            "seven": 7, "eight": 8, "nine": 9, "ten": 10}
 NUMBER = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
 CUISINES = ("South Indian", "North Indian", "Chinese", "Seafood", "Street Food", "Healthy")
+DESSERT_NAMES = {"gulab jamun", "rasmalai", "fruit custard", "chocolate brownie", "peanut chikki"}
 ALLERGENS = {
     "peanut": r"peanuts?", "tree_nut": r"tree[ -]?nuts?", "dairy": r"dairy|milk",
     "gluten": r"gluten|wheat", "soy": r"soy|soya", "egg": r"eggs?",
@@ -39,6 +40,8 @@ def read_number(value: str) -> int:
 
 def parse_intent(text: str, profile: dict) -> Intent:
     text = " ".join(text.lower().replace("’", "'").split())
+    text = re.sub(r"^(?:hi|hey|hello)(?:\s+genie\b)?[,.! ]+", "", text)
+    text = re.sub(r"\bwanna\b", "want to", text)
     text = re.sub(r"\b(?:foof|fodd|fod)\b", "food", text)
     text = re.sub(r"\b(?:spciy|spcy|spicey)\b", "spicy", text)
     result = Intent()
@@ -48,7 +51,8 @@ def parse_intent(text: str, profile: dict) -> Intent:
         result.total = max(0, int(budget[2]) - (budget[1] in {"under", "below"}))
     if eta:
         result.eta = int(eta[1])
-    result.dessert = bool(re.search(r"\b(dessert|something sweet)\b", text))
+    sweets = re.sub(r"\b(?:(?:no|without|not) (?:desserts?|sweets?)|sweet and sour)\b", " ", text)
+    result.dessert = bool(re.search(r"\b(?:desserts?|sweets?|something sugary)\b", sweets))
     result.light = bool(re.search(r"\b(light|healthy)\b", text))
     generic_browse = re.fullmatch(
         r"(?:what do you (?:suggest|recommend)|what (?:can|should) i (?:eat|order|get)|"
@@ -98,7 +102,9 @@ def parse_intent(text: str, profile: dict) -> Intent:
 
     cleaned = re.sub(
         r"\b(?:i(?:'m| am) (?:craving|in the mood for)|feel like(?: eating)?|(?:i )?want to eat|"
-        r"(?:what|how) about|what(?:'s| is) good|with a kick|something hot|got any)\b", " ", text,
+        r"(?:what|how) about|what(?:'s| is) good|with a kick|something hot|got any|"
+        r"sweet tooth|sweet treats?|something sugary|after dinner|i(?:'d| would) like|"
+        r"i could (?:use|go for)|rather have)\b", " ", text,
     )
     if budget:
         cleaned = cleaned.replace(budget[0], " ", 1)
@@ -112,9 +118,9 @@ def parse_intent(text: str, profile: dict) -> Intent:
     cleaned = re.sub(
         r"\b(?:i|am|want|order|something|get|me|add|a|an|the|please|for|office|that|arrives|in|"
         r"jain|vegetarian|veg|eggetarian|light|healthy|extra|very|spicy|milder|less|"
-        r"nice|dinner|lunch|food|meal|dessert|sweet|show|find|suggest|recommend|browse|"
+        r"nice|dinner|lunch|food|meal|desserts?|sweets?|show|find|suggest|recommend|browse|"
         r"swap|replace|paneer for something|with|and|to|now|can|could|you|some|option|options|"
-        r"suggestions|recommendations|dishes|restaurants|good|tasty|eat)\b", " ", cleaned
+        r"suggestions|recommendations|dishes|restaurants|good|tasty|eat|instead)\b", " ", cleaned
     )
     cleaned = re.sub(r"[^a-z\s]", " ", cleaned)
     result.query = " ".join(word.removesuffix("s") if word in {"biryanis", "dosas", "samosas"}
@@ -122,7 +128,8 @@ def parse_intent(text: str, profile: dict) -> Intent:
     # A broad craving invites suggestions. Explicit ordering requests still build a preview.
     casual = re.search(r"\b(?:want to eat|craving|in the mood for|feel like|what about|how about)\b", text)
     explicit_order = re.search(r"\b(?:order|add|get me)\b", text)
-    if not explicit_order and (casual or (result.spice and not result.query)):
+    sweet_craving = result.dessert and re.search(r"\bsweets?\b", sweets)
+    if not explicit_order and (casual or sweet_craving or (result.spice and not result.query)):
         result.browse = True
     return result
 
@@ -139,6 +146,11 @@ def refine_suggestions(text: str, previous: Intent, cards: list[dict], cart_tota
     speed = re.fullmatch(r"(?:(?:how about|what about|try) )?(?:under|within)\s+(\d+)\s*(?:min(?:ute)?s?)", text)
     if speed:
         return replace(previous, eta=int(speed[1]))
+    avoid = re.fullmatch(r"(?:(?:what about|how about|make it) )?(?:without|no) (.+)", text)
+    if avoid:
+        allergens = tuple(name for name, pattern in ALLERGENS.items() if re.fullmatch(pattern, avoid[1]))
+        if allergens:
+            return replace(previous, allergens=tuple(sorted(set(previous.allergens) | set(allergens))))
     return None
 
 
@@ -146,6 +158,6 @@ def item_matches(dish: dict, intent: Intent, profile: dict) -> bool:
     requested = {"diet": intent.diet or "nonveg", "allergens": list(intent.allergens)}
     if not compatible(dish, requested) or not compatible(dish, profile):
         return False
-    if intent.dessert and not re.search(r"jamun|halwa|kulfi|kheer|ice cream|rasgulla|cake|dessert|jalebi", dish["name"], re.I):
+    if intent.dessert and dish["name"].split(" (", 1)[0].casefold() not in DESSERT_NAMES:
         return False
     return True

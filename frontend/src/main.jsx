@@ -212,6 +212,7 @@ function App() {
     if (shownText) addEntry("user", { text: shownText });
     setText("");
     let suggestions;
+    const activityId = crypto.randomUUID();
     try {
       await stream("/api/genie/chat", {
         token, body,
@@ -234,13 +235,17 @@ function App() {
           if (event === "dish_added") addEntry("dish-added", data);
           if (event === "error") setError(data.message);
           if (event === "done" && data.mode !== "guided") setMode(data.mode);
-          if (event === "tool") {
-            if (data.status === "running") addEntry("tool", data);
-            else setEntries((current) => {
-              const index = current.findLastIndex((entry) => entry.role === "tool" && entry.name === data.name && entry.status === "running");
-              return current.map((entry, position) => position === index ? { ...entry, ...data } : entry);
-            });
-          }
+          if (event === "tool") setEntries((current) => {
+            const activity = current.find((entry) => entry.id === activityId);
+            if (!activity) return [...current, { id: activityId, role: "activity", tools: [data] }];
+            const tools = [...activity.tools];
+            if (data.status === "running") tools.push(data);
+            else {
+              const index = tools.findLastIndex((tool) => tool.name === data.name && tool.status === "running");
+              if (index >= 0) tools[index] = { ...tools[index], ...data };
+            }
+            return current.map((entry) => entry.id === activityId ? { ...entry, tools } : entry);
+          });
         },
       });
     } catch (failure) {
@@ -348,7 +353,10 @@ function App() {
             </section>
           </div>}
           {entries.map((entry) => <motion.div key={entry.id} className={`entry ${entry.role}`} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
-            {entry.role === "tool" && <ToolCard tool={entry} />}
+            {entry.role === "activity" && <details className="genie-activity">
+              <summary>Genie’s activity</summary>
+              {entry.tools.map((tool, index) => <ToolCard key={`${tool.name}-${index}`} tool={tool} />)}
+            </details>}
             {entry.role === "suggestions" && <FoodSuggestions heading="Genie’s picks" items={entry.items} busy={busy} onSelect={pickSuggestion} />}
             {entry.role === "dish-added" && <AddedDish item={entry.item} quantity={entry.quantity} />}
             {(entry.role === "user" || entry.role === "genie") && <p>{entry.text}</p>}

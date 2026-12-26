@@ -18,6 +18,8 @@ def is_catalog_question(text: str) -> bool:
         return False
     if re.match(r"(?:what(?:['’]s| is) (?:good|popular)|(?:how|what) about)\b", text, re.I):
         return False
+    if re.fullmatch(r"(?:what else|anything else)[.?! ]*", text, re.I):
+        return False
     return bool(QUESTION.search(text))
 
 
@@ -96,7 +98,7 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
 
     intent = parse_intent(text, profile)
     broad_menu = not (dish_names or dish_id or names) and bool(
-        intent.cuisine or re.search(r"\b(?:dishes|meals|food|options|cheapest|quickest)\b", question)
+        intent.cuisine or intent.dessert or re.search(r"\b(?:dishes|meals|food|options|cheapest|quickest)\b", question)
     )
     if not (dish_names or dish_id or names or broad_menu):
         open_places = [row for row in selected if row["is_open"]]

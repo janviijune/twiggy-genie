@@ -329,8 +329,14 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
 
     saved = state.get("suggestions", {})
     refined = None
+    exclude = set()
     if saved.get("items") and "intent" in saved:
-        refined = refine_suggestions(text, Intent(**saved["intent"]), saved["items"], saved["cart_total"])
+        previous = Intent(**saved["intent"])
+        refined = refine_suggestions(text, previous, saved["items"], saved["cart_total"])
+        if re.fullmatch(r"(?:show me )?(?:more (?:options|ideas)|what else|anything else)[.?! ]*", text, re.I):
+            refined = previous
+            exclude.update(saved.get("exclude", []))
+            exclude.update(card["name"].split(" (", 1)[0].casefold() for card in saved["items"])
     intent = refined or parse_intent(text, profile)
     if intent.unsafe_request:
         emit("outcome", {"kind": "refused"})
@@ -376,6 +382,24 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         return "What kind of food are you in the mood for?"
 
     cart = await call("view_cart")
+    model_args = {}
+    if os.getenv("GEMINI_API_KEY") and refined is None and (not intent.browse or intent.query or intent.cuisine):
+        try:
+            model_args, usage = await model_search(text, profile["city"], profile["diet"])
+            metrics.update(mode="gemini", **usage)
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+            metrics.update(mode="guided_fallback", estimated_cost_usd=None)
+
+    # Gemini can interpret an unfamiliar craving, but it cannot override a known dish or constraint.
+    craving = model_args.pop("craving", None)
+    if (intent.browse and not model_args.get("q") and not intent.restaurant
+            and not intent.cuisine and not intent.dessert and intent.spice is None):
+        if craving == "dessert":
+            intent.dessert = True
+            intent.query = ""
+        elif craving == "spicy":
+            intent.spice = 3
+            intent.query = ""
     filters = {"limit": 30}
     if intent.browse and intent.total is None:
         intent.total = int(profile["budget"])
@@ -399,21 +423,12 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         filters["max_eta_minutes"] = intent.eta
     original_filters = filters.copy()
     original_query = intent.query
-    model_query = ""
-    if os.getenv("GEMINI_API_KEY") and refined is None and (not intent.browse or intent.query or intent.cuisine):
-        try:
-            model_args, usage = await model_search(text, profile["city"], profile["diet"])
-            metrics.update(mode="gemini", **usage)
-            model_query = model_args.get("q", "").strip().casefold()
-            # Preserve explicit constraints and exact names from the user's request.
-            if not any(key in filters for key in ("q", "cuisine")) and not intent.dessert:
-                filters.update(model_args)
-            elif len(intent.query.split()) > 3 and model_args.get("q") and not intent.restaurant:
-                intent.query = model_args["q"].casefold()
-                filters["q"] = intent.query
-        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
-            metrics["mode"] = "guided_fallback"
-            metrics["estimated_cost_usd"] = None
+    model_query = model_args.get("q", "").strip().casefold()
+    if not any(key in filters for key in ("q", "cuisine")) and not intent.dessert:
+        filters.update(model_args)
+    elif len(intent.query.split()) > 3 and model_query and not intent.restaurant:
+        intent.query = model_query
+        filters["q"] = model_query
     result = await call("search_restaurants", filters)
     choices = choices_from(result, intent, profile, cart)
     if not choices and filters != original_filters:
@@ -431,22 +446,32 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             if intent.total is None:
                 intent.total = int(profile["budget"])
                 choices = choices_from(result, intent, profile, cart)
+    if exclude:
+        choices = [(dish, restaurant) for dish, restaurant in choices
+                   if dish["name"].split(" (", 1)[0].casefold() not in exclude]
     if not choices:
         emit("outcome", {"kind": "refused"})
+        if not refined:
+            state.pop("suggestions", None)
+        if exclude:
+            return "You’ve seen the dishes I could find with those preferences. What would you like to change?"
         if refined:
             return "I couldn’t find a match with that change and your earlier preferences. What would you like to adjust?"
         if intent.restaurant:
             return "I couldn’t find an open match for that restaurant in your city. Which other restaurant would you like?"
+        if intent.dessert:
+            return "I couldn’t find a dessert that fits your preferences and the current budget. What would you like to change?"
         if intent.spice and intent.total is not None:
             return f"I couldn’t find a spicy option within ₹{intent.total:,} that fits your preferences. What budget should I try?"
         return "I couldn’t find a dish that fits those constraints. Is there a different dish or cuisine you’d like?"
     if intent.browse:
         picks = [card.model_dump() for card in suggestion_cards(choices)]
-        state["suggestions"] = {"items": picks, "request": text, "intent": asdict(intent), "cart_total": cart["total"]}
+        state["suggestions"] = {"items": picks, "request": text, "intent": asdict(intent),
+                                "cart_total": cart["total"], "exclude": sorted(exclude)}
         emit("suggestions", {"items": picks})
-        emit("replies", {"items": ["Something cheaper", "Something faster"]})
+        emit("replies", {"items": ["Something cheaper", "Something faster", "More options"]})
         pick = picks[0]
-        opening = "Here’s a spicy option" if intent.spice else "I’d start with"
+        opening = "I found something sweet" if intent.dessert else "Here’s a spicy option" if intent.spice else "I’d start with"
         return (f"{opening}: {pick['name']} from {pick['restaurant_name']}. "
                 f"It’s ₹{pick['price']:,} and takes about {pick['eta_minutes']} minutes. "
                 "Tap a dish to add it, or ask for cheaper or faster options.")

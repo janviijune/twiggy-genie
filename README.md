@@ -6,7 +6,7 @@ Order from a simulated food catalog through Genie chat or an MCP-capable client.
 
 Choose **Try a demo** for a temporary vegetarian Bengaluru profile. The demo mints a fresh bearer, so each visitor gets a separate cart. To test email login, choose **Create an account**, enter your own test credentials, sign out from **Profile**, and sign back in. The app does not ship shared passwords.
 
-The chat opens with **Suggested for you**, a selection of catalog dishes that fit your city, diet, allergens, and remaining budget. Try “I’m craving something spicy,” then tap **Something cheaper** or say “under ₹300” to refine the picks. Tap a dish to add it and review the cart. Each catalog dish name has its own illustrative food photo.
+The chat opens with **Suggested for you**, a selection of catalog dishes that fit your city, diet, allergens, and remaining budget. Try “I want something sweet,” then tap **More options** or say “without dairy” to keep refining the dessert search. Tap a dish to add it and review the cart. On the home menu, each restaurant has one card per dish name with a picker for its catalog versions. Each dish name has its own illustrative food photo.
 
 You can also ask catalog questions without changing your cart. Try “How much is Mysore Masala Dosa?”, “And the allergens?”, or “Is Chaat Hub 1 open?” Genie reads the imported menus, prices, hours and tags. For an unfamiliar dish phrase, Gemini can help resolve the name before Genie looks up the matching facts.
 
