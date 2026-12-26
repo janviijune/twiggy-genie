@@ -53,7 +53,17 @@ base=https://twiggy-genie-production-8be2be18.up.railway.app
 .venv/bin/python scripts/eval_genie.py "$base" --output eval-result.json
 ```
 
-The initial full guided-mode run against local PostgreSQL passed 34 of 40 intents with 0 observed constraint violations, 2.50 average MCP calls, 0.71 s average end-to-end latency, and $0 in model API charges. See [Phase 7](PHASE_7.md) for scoring and catalog limitations.
+### Verified Railway run
+
+| Metric | Result |
+| --- | --- |
+| Task success | 34/40 |
+| Observed constraint violations | 0 |
+| Mean MCP tool calls | 2.75 per intent |
+| Mean end-to-end latency | 14.32 seconds at concurrency 4 |
+| Model cost | Unavailable. Provider billing was unavailable for this run. |
+
+Gemini handled the search-planning step on 25 intents. 17 used a guided step, including approvals and clarifications, and 3 used the guided fallback after a provider failure. These counts can overlap. The six incomplete cases were 5, 6, 15, 20, 29, 34. [Per-intent results](eval-results.json) · [Scoring notes](PHASE_7.md)
 
 ## Feature status
 
@@ -63,11 +73,11 @@ The initial full guided-mode run against local PostgreSQL passed 34 of 40 intent
 | Catalog, cart, checkout, and simulator | Implemented |
 | Eight bearer-authenticated MCP tools | Implemented |
 | Tabbed mobile UI, chat, tool trace, approval, and order SSE | Implemented |
-| Gemini search planning | Implemented. Requires a live API key to verify remote inference. |
+| Gemini search planning | Live. Real Gemini function calls were observed in the Railway eval. |
 | Memory, Hinglish, and voice | Outside this submission |
 
 ## AI usage log
 
-Codex drafted implementation, documentation, tests, and deployment commands. It inspected the supplied brief and dataset, tested local PostgreSQL and the Railway API, and used MCP Inspector. The user created the GitHub and Railway projects, connected GitHub, and set the Neon database variable. The eval runner scores observed API outcomes. Guided-mode results are labeled separately from any Gemini run.
+Codex drafted implementation, documentation, tests, and deployment commands. It inspected the supplied brief and dataset, tested local PostgreSQL, ran desktop and mobile browser checks, verified the Railway API, and used MCP Inspector. The user created the GitHub and Railway projects, connected GitHub, and set the Neon database variable. The eval runner scores observed API outcomes. The published report records Gemini, guided, and provider fallback per intent.
 
 [Architecture](ARCHITECTURE.md) · [Submission checklist](SUBMISSION.md)

@@ -7,12 +7,19 @@
 - [REST documentation](https://twiggy-genie-production-8be2be18.up.railway.app/docs)
 - [MCP endpoint](https://twiggy-genie-production-8be2be18.up.railway.app/mcp)
 
-## Final checks
+## Verified release
+
+- Auth, profile isolation, commerce, MCP Inspector, and guardrail checks ran on Railway.
+- Genie chat edits, preview approval, high-total approval, and delivery SSE passed the live smoke test.
+- Browser checks passed at 1280 px and 375 px. The published site serves the same frontend bundles.
+- The live eval ran all 40 official cases with 34 successes and zero observed constraint violations. Gemini function calling was exercised. [Results](eval-results.json)
+
+## Submission steps
 
 1. Open the live app from a clean browser session and try **Try a demo**.
 2. Confirm signup and login, menu search, cart edits, preview approval, and delivery tracking.
 3. Run the linked smoke scripts and the eval command from [README.md](README.md).
-4. Verify Gemini mode through a real chat ordering turn when the Railway key is configured. Verify the app remains accessible through the period specified in the brief.
+4. Keep the Railway app accessible through the period specified in the brief.
 5. Submit the public GitHub URL and live Railway URL. Confirm the repository visibility, source notes, and AI usage log.
 
 ## Three-line description

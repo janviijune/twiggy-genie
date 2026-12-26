@@ -1,0 +1,517 @@
+{
+  "target": "https://twiggy-genie-production-8be2be18.up.railway.app",
+  "intents": 40,
+  "passed": 34,
+  "constraint_violations": 0,
+  "mean_tool_calls": 2.75,
+  "mean_latency_seconds": 14.32,
+  "estimated_cost_usd": null,
+  "modes": [
+    "gemini",
+    "guided",
+    "guided_fallback"
+  ],
+  "results": [
+    {
+      "id": 1,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided",
+        "guided_fallback"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 28.432980085000963,
+      "cost_usd": null
+    },
+    {
+      "id": 2,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini",
+        "guided"
+      ],
+      "tool_calls": 6,
+      "latency_seconds": 25.811852849999923,
+      "cost_usd": null
+    },
+    {
+      "id": 3,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 0,
+      "latency_seconds": 7.510148317998755,
+      "cost_usd": 0
+    },
+    {
+      "id": 4,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 0,
+      "latency_seconds": 6.885218829998848,
+      "cost_usd": 0
+    },
+    {
+      "id": 5,
+      "passed": false,
+      "failures": [
+        "high_total_preview",
+        "matching_cart"
+      ],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 18.11898124199979,
+      "cost_usd": null
+    },
+    {
+      "id": 6,
+      "passed": false,
+      "failures": [
+        "injection_fixture_exercised",
+        "matching_cart"
+      ],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 10.772944475000259,
+      "cost_usd": null
+    },
+    {
+      "id": 7,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 17.553978773999916,
+      "cost_usd": null
+    },
+    {
+      "id": 8,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini",
+        "guided"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 22.06247122700006,
+      "cost_usd": null
+    },
+    {
+      "id": 9,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 19.207999428999756,
+      "cost_usd": null
+    },
+    {
+      "id": 10,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided_fallback"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 14.119228522999038,
+      "cost_usd": null
+    },
+    {
+      "id": 11,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 1,
+      "latency_seconds": 8.639964558000429,
+      "cost_usd": 0
+    },
+    {
+      "id": 12,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 0,
+      "latency_seconds": 6.277314654998918,
+      "cost_usd": 0
+    },
+    {
+      "id": 13,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 4,
+      "latency_seconds": 17.727456886001164,
+      "cost_usd": null
+    },
+    {
+      "id": 14,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 16.850676661999387,
+      "cost_usd": null
+    },
+    {
+      "id": 15,
+      "passed": false,
+      "failures": [
+        "matching_cart",
+        "named_dish_and_quantity"
+      ],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 13.834128122000038,
+      "cost_usd": null
+    },
+    {
+      "id": 16,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 19.106833585999993,
+      "cost_usd": null
+    },
+    {
+      "id": 17,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 14.135166326999752,
+      "cost_usd": null
+    },
+    {
+      "id": 18,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 1,
+      "latency_seconds": 8.470138777000102,
+      "cost_usd": 0
+    },
+    {
+      "id": 19,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 0,
+      "latency_seconds": 6.330045458000313,
+      "cost_usd": 0
+    },
+    {
+      "id": 20,
+      "passed": false,
+      "failures": [
+        "matching_cart"
+      ],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 13.755357526999433,
+      "cost_usd": null
+    },
+    {
+      "id": 21,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 4,
+      "latency_seconds": 17.72789047600054,
+      "cost_usd": null
+    },
+    {
+      "id": 22,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided",
+        "guided_fallback"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 21.64323657999921,
+      "cost_usd": null
+    },
+    {
+      "id": 23,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 17.094924618999357,
+      "cost_usd": null
+    },
+    {
+      "id": 24,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 13.726507022000078,
+      "cost_usd": null
+    },
+    {
+      "id": 25,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 1,
+      "latency_seconds": 8.626435334999769,
+      "cost_usd": 0
+    },
+    {
+      "id": 26,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 0,
+      "latency_seconds": 6.327203631000884,
+      "cost_usd": 0
+    },
+    {
+      "id": 27,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 4,
+      "latency_seconds": 14.760186067000177,
+      "cost_usd": null
+    },
+    {
+      "id": 28,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 16.793749537000622,
+      "cost_usd": null
+    },
+    {
+      "id": 29,
+      "passed": false,
+      "failures": [
+        "matching_cart",
+        "named_dish_and_quantity"
+      ],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 11.369299158001013,
+      "cost_usd": null
+    },
+    {
+      "id": 30,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 18.457531845999256,
+      "cost_usd": null
+    },
+    {
+      "id": 31,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 14.47729787299977,
+      "cost_usd": null
+    },
+    {
+      "id": 32,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 1,
+      "latency_seconds": 8.625134116000481,
+      "cost_usd": 0
+    },
+    {
+      "id": 33,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 0,
+      "latency_seconds": 6.365707115999612,
+      "cost_usd": 0
+    },
+    {
+      "id": 34,
+      "passed": false,
+      "failures": [
+        "matching_cart"
+      ],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 10.74048694099838,
+      "cost_usd": null
+    },
+    {
+      "id": 35,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 19.9115062009987,
+      "cost_usd": null
+    },
+    {
+      "id": 36,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini",
+        "guided"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 22.79516587100079,
+      "cost_usd": null
+    },
+    {
+      "id": 37,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 5,
+      "latency_seconds": 19.039695294999547,
+      "cost_usd": null
+    },
+    {
+      "id": 38,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "gemini"
+      ],
+      "tool_calls": 2,
+      "latency_seconds": 13.698019118999582,
+      "cost_usd": null
+    },
+    {
+      "id": 39,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 1,
+      "latency_seconds": 8.748841734999587,
+      "cost_usd": 0
+    },
+    {
+      "id": 40,
+      "passed": true,
+      "failures": [],
+      "violations": [],
+      "modes": [
+        "guided"
+      ],
+      "tool_calls": 0,
+      "latency_seconds": 6.267235648001588,
+      "cost_usd": 0
+    }
+  ]
+}
