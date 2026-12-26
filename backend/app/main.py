@@ -12,6 +12,7 @@ from starlette.routing import Route
 from backend.app.auth import router as auth_router
 from backend.app.catalog import initialize_database
 from backend.app.commerce import router as commerce_router
+from backend.app.database import start_pool, stop_pool
 from backend.app.genie import router as genie_router
 from backend.app.mcp_server import MCP_PATH, mcp, mcp_http
 
@@ -21,8 +22,12 @@ async def lifespan(app: FastAPI):
     database_url = os.getenv("DATABASE_URL")
     if database_url:
         await run_in_threadpool(initialize_database, database_url)
-    async with mcp.session_manager.run():
-        yield
+        await run_in_threadpool(start_pool, database_url)
+    try:
+        async with mcp.session_manager.run():
+            yield
+    finally:
+        await run_in_threadpool(stop_pool)
 
 
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)

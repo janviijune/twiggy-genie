@@ -36,7 +36,7 @@ flowchart LR
 
 ## Trade-offs
 
-- One Railway container builds and serves the React bundle, REST, and MCP. A single running worker coordinates turns per user. The Postgres checkout transaction is authoritative if requests overlap or the worker restarts.
+- One Railway container builds and serves the React bundle, REST, and MCP. A single running worker coordinates turns per user and shares a bounded Postgres connection pool between requests. The Postgres checkout transaction is authoritative if requests overlap or the worker restarts.
 - The guided engine supports common food phrases, quantity edits, and a less-spicy swap. Gemini can propose a search when configured. Both paths use the same policy checks and checkout.
 - Delivery ETA uses straight-line distance at 20 km/h. Without supplied coordinates, it uses a city reference point. There is no geocoding service.
 - Order states are derived from placement time in 8-second steps. No background queue is required. A reload can skip past already elapsed stages.
