@@ -6,6 +6,7 @@ import {
   ShoppingBag, Sparkles, Soup, Truck, Utensils, Wallet,
 } from "lucide-react";
 import { Auth, Brand, ProfileDialog, diets, label } from "./Account";
+import { FoodSuggestions } from "./FoodSuggestions";
 import { api, stream } from "./api";
 import "./style.css";
 
@@ -75,6 +76,9 @@ function App() {
   const [token, setToken] = useState(() => sessionStorage.getItem("twiggy-token") || "");
   const [profile, setProfile] = useState(null);
   const [cart, setCart] = useState({ items: [], total: 0 });
+  const [starterSuggestions, setStarterSuggestions] = useState(null);
+  const [suggestionsError, setSuggestionsError] = useState(false);
+  const [suggestionsRetry, setSuggestionsRetry] = useState(0);
   const [preview, setPreview] = useState(null);
   const [order, setOrder] = useState(null);
   const [mode, setMode] = useState("guided");
@@ -93,6 +97,8 @@ function App() {
     if (value) sessionStorage.setItem("twiggy-token", value);
     else sessionStorage.removeItem("twiggy-token");
     setProfile(null);
+    setStarterSuggestions(null);
+    setSuggestionsError(false);
     setEntries([]);
     setError("");
     setProfileOpen(false);
@@ -115,6 +121,19 @@ function App() {
       });
     return () => { active = false; };
   }, [token]);
+
+  useEffect(() => {
+    if (!token || !profile || entries.length) return;
+    let active = true;
+    setStarterSuggestions(null);
+    setSuggestionsError(false);
+    api("/api/genie/suggestions", { token }).then(({ items }) => {
+      if (active) setStarterSuggestions(items);
+    }).catch(() => {
+      if (active) setSuggestionsError(true);
+    });
+    return () => { active = false; };
+  }, [token, profile, entries.length, suggestionsRetry]);
 
   useEffect(() => {
     if (!token || !order?.order_id) return;
@@ -198,6 +217,13 @@ function App() {
     send({ action: "message", text: message, approval_step: preview?.approval_step });
   }
 
+  function pickSuggestion(item, starter = false) {
+    send({
+      action: starter ? "select_starter" : "select_suggestion",
+      dish_id: item.dish_id,
+    }, `Add ${item.name} to my cart`);
+  }
+
   if (!token) return <Auth onToken={useToken} />;
   if (!profile) return <main className="loading-page"><Brand /><p role={error ? "alert" : "status"}>{error || "Opening your kitchen…"}</p>{error && <button className="primary" onClick={() => useToken("")}>Back to sign in</button>}</main>;
 
@@ -215,9 +241,22 @@ function App() {
             <h2>What are you craving?</h2>
             <p>Tell Genie what sounds good, or start with one of these.</p>
             <div className="prompt-chips">{chips.map(([Icon, title, prompt]) => <button key={title} disabled={busy} onClick={() => sendText(prompt)}><Icon size={17} />{title}</button>)}</div>
+            <section className="starter-suggestions" aria-labelledby="starter-suggestions-title">
+              <div className="suggestion-heading">
+                <h3 id="starter-suggestions-title">Suggested for you</h3>
+                <button type="button" className="text-button" disabled={busy} onClick={() => sendText("Suggest some dishes")}>Ask Genie</button>
+              </div>
+              {suggestionsError
+                ? <p>Couldn’t load dishes. <button type="button" className="text-button" onClick={() => setSuggestionsRetry((count) => count + 1)}>Try again</button></p>
+                : starterSuggestions === null ? <p role="status">Finding dishes for you…</p>
+                : starterSuggestions.length ? <FoodSuggestions items={starterSuggestions} busy={busy} onSelect={(item) => pickSuggestion(item, true)} />
+                : <p>No dishes fit your remaining budget and preferences.</p>}
+            </section>
           </div>}
           {entries.map((entry) => <motion.div key={entry.id} className={`entry ${entry.role}`} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
-            {entry.role === "tool" ? <ToolCard tool={entry} /> : entry.role === "suggestions" ? <div className="suggestions">{entry.items.map((item, index) => <button key={`${item.name}-${index}`} disabled={busy} onClick={() => sendText(`Order ${item.name}`)}><strong>{item.name}</strong><span>{money.format(item.price)} · {item.eta_minutes} min</span></button>)}</div> : <p>{entry.text}</p>}
+            {entry.role === "tool" ? <ToolCard tool={entry} /> : entry.role === "suggestions"
+              ? <FoodSuggestions items={entry.items} busy={busy} onSelect={pickSuggestion} />
+              : <p>{entry.text}</p>}
           </motion.div>)}
           <AnimatePresence>
             {preview && <motion.section className="preview" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>

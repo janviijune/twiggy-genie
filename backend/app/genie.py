@@ -17,12 +17,12 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
-from backend.app.auth import CurrentUser, bearer
-from backend.app.checkout import track_order
+from backend.app.auth import Connection, CurrentUser, bearer
+from backend.app.checkout import track_order, view_cart
 from backend.app.database import database_session
-from backend.app.genie_intent import item_matches, parse_intent
+from backend.app.genie_intent import Intent, item_matches, parse_intent
 from backend.app.genie_model import model_search
-from backend.app.restaurant_search import get_customer
+from backend.app.restaurant_search import SearchFilters, get_customer, search_restaurants
 
 router = APIRouter(prefix="/api")
 locks = [asyncio.Lock() for _ in range(64)]
@@ -36,9 +36,24 @@ class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
-    action: Literal["message", "review", "confirm", "decline"] = "message"
+    action: Literal["message", "review", "confirm", "decline", "select_starter", "select_suggestion"] = "message"
+    dish_id: Annotated[str, StringConstraints(pattern=r"^D[0-9]{4}$")] | None = None
     confirmation_id: UUID | None = None
     approval_step: Literal[1, 2] | None = None
+
+
+class Suggestion(BaseModel):
+    dish_id: str
+    name: str
+    restaurant_id: str
+    restaurant_name: str
+    cuisine: str
+    price: int
+    eta_minutes: int
+
+
+class SuggestionList(BaseModel):
+    items: list[Suggestion]
 
 
 class ToolFailure(Exception):
@@ -121,6 +136,50 @@ def choices_from(search: dict, intent, profile: dict, cart: dict) -> list[tuple[
     return sorted(choices, key=lambda pair: (pair[0]["price"], -pair[0]["rating"], pair[0]["eta_minutes"]))
 
 
+def suggestion_cards(choices: list[tuple[dict, dict]]) -> list[Suggestion]:
+    cards = []
+    names = set()
+    cuisines = set()
+    for prefer_variety in (True, False):
+        for dish, restaurant in choices:
+            name = dish["name"].split(" (", maxsplit=1)[0].casefold()
+            cuisine = restaurant["cuisine"]
+            if name in names or (prefer_variety and cuisine in cuisines):
+                continue
+            cards.append(Suggestion(
+                dish_id=dish["id"], name=dish["name"],
+                restaurant_id=restaurant["id"], restaurant_name=restaurant["name"],
+                cuisine=cuisine, price=dish["price"], eta_minutes=dish["eta_minutes"],
+            ))
+            names.add(name)
+            cuisines.add(cuisine)
+            if len(cards) == 3:
+                return cards
+    return cards
+
+
+def starter_choices(result: dict, customer: dict, cart: dict) -> list[Suggestion]:
+    intent = Intent(total=int(customer["budget"]))
+    choices = choices_from(result, intent, customer, cart)
+    choices.sort(key=lambda pair: (pair[0]["eta_minutes"], -pair[0]["rating"], pair[0]["price"]))
+    return suggestion_cards(choices)
+
+
+async def cart_matches_request(cart: dict, intent: Intent, profile: dict, call) -> bool:
+    if not (intent.diet or intent.allergens or intent.eta is not None):
+        return True
+    menus = {}
+    for item in cart["items"]:
+        restaurant_id = item["restaurant_id"]
+        if restaurant_id not in menus:
+            menus[restaurant_id] = await call("get_menu", {"restaurant_id": restaurant_id})
+        current = next(dish for dish in menus[restaurant_id]["dishes"] if dish["id"] == item["dish_id"])
+        if (not item_matches(current, intent, profile)
+                or intent.eta is not None and current["eta_minutes"] > intent.eta):
+            return False
+    return True
+
+
 async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, persist, metrics) -> str:
     text = turn.text.strip()
     pending = state.get("pending")
@@ -178,6 +237,41 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
 
     state.pop("pending", None)
     emit("preview_cleared", {})
+    if action in {"select_starter", "select_suggestion"}:
+        cart = await call("view_cart")
+        if action == "select_starter":
+            result = await call("search_restaurants", {"limit": 30})
+            cards = [card.model_dump() for card in starter_choices(result, profile, cart)]
+            intent = Intent(total=int(profile["budget"]))
+            request_text = ""
+        else:
+            saved = state.get("suggestions", {})
+            cards = saved.get("items", [])
+            request_text = saved.get("request", "")
+            intent = parse_intent(request_text, profile)
+            if intent.total is None:
+                intent.total = int(profile["budget"])
+        selected = next((card for card in cards if card["dish_id"] == turn.dish_id), None)
+        if not selected:
+            return "That suggestion is no longer in this list. Ask for fresh suggestions."
+        menu = await call("get_menu", {"restaurant_id": selected["restaurant_id"]})
+        dish = next((item for item in menu["dishes"] if item["id"] == turn.dish_id), None)
+        if (not dish or not menu["restaurant"]["is_open"]
+                or menu["restaurant"]["city"] != profile["city"]
+                or not item_matches(dish, intent, profile)
+                or intent.eta is not None and dish["eta_minutes"] > intent.eta
+                or intent.spice is not None and dish["spice_level"] < intent.spice
+                or cart["total"] + dish["price"] * intent.quantity > intent.total):
+            return "That dish no longer fits your preferences or remaining budget. Ask for fresh suggestions."
+        if not await cart_matches_request(cart, intent, profile, call):
+            return "An item already in your cart conflicts with this request. Would you like to remove it?"
+        await call("add_to_cart", {"dish_id": selected["dish_id"], "quantity": intent.quantity})
+        state["last_request"] = request_text
+        state["limit"] = intent.total
+        state.pop("suggestions", None)
+        message = await preview()
+        return f"I added {intent.quantity} × {selected['name']}. {message}"
+
     if action == "review" or re.search(r"\b(preview|review|checkout|check out)\b", text, re.I):
         cart = await call("view_cart")
         if not cart["items"]:
@@ -234,7 +328,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         })
         return await preview()
 
-    has_target = any((intent.query, intent.restaurant, intent.cuisine, intent.dessert, intent.light,
+    has_target = any((intent.browse, intent.query, intent.restaurant, intent.cuisine, intent.dessert, intent.light,
                       intent.diet, intent.allergens, intent.spice, intent.total is not None, intent.eta))
     if not has_target:
         emit("outcome", {"kind": "clarify"})
@@ -242,6 +336,8 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
 
     cart = await call("view_cart")
     filters = {"limit": 30}
+    if intent.browse and intent.total is None:
+        intent.total = int(profile["budget"])
     if intent.restaurant:
         filters["q"] = intent.restaurant
     elif intent.query:
@@ -262,7 +358,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         filters["max_eta_minutes"] = intent.eta
     original_filters = filters.copy()
     original_query = intent.query
-    if os.getenv("GEMINI_API_KEY"):
+    if os.getenv("GEMINI_API_KEY") and (not intent.browse or intent.query or intent.cuisine):
         try:
             model_args, usage = await model_search(text, profile["city"], profile["diet"])
             metrics.update(mode="gemini", **usage)
@@ -287,21 +383,13 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             return "I couldn’t find an open match for that restaurant in your city. Which other restaurant would you like?"
         return "I couldn’t find a dish that fits those constraints. Is there a different dish or cuisine you’d like?"
     if intent.browse:
-        picks = [{"name": d["name"], "price": d["price"], "eta_minutes": d["eta_minutes"]}
-                 for d, _ in choices[:3]]
+        picks = [card.model_dump() for card in suggestion_cards(choices)]
+        state["suggestions"] = {"items": picks, "request": text}
         emit("suggestions", {"items": picks})
-        return "Here are options that match your search."
-    if cart["items"] and (intent.diet or intent.allergens or intent.eta is not None):
-        menus = {}
-        for item in cart["items"]:
-            restaurant_id = item["restaurant_id"]
-            if restaurant_id not in menus:
-                menus[restaurant_id] = await call("get_menu", {"restaurant_id": restaurant_id})
-            current = next(d for d in menus[restaurant_id]["dishes"] if d["id"] == item["dish_id"])
-            if (not item_matches(current, intent, profile)
-                    or intent.eta is not None and current["eta_minutes"] > intent.eta):
-                emit("outcome", {"kind": "clarify"})
-                return "An item already in your cart conflicts with this request. Would you like to remove it?"
+        return "Here are dishes that match your search."
+    if not await cart_matches_request(cart, intent, profile, call):
+        emit("outcome", {"kind": "clarify"})
+        return "An item already in your cart conflicts with this request. Would you like to remove it?"
 
     dish, restaurant = choices[0]
     await call("add_to_cart", {"dish_id": dish["id"], "quantity": intent.quantity})
@@ -323,6 +411,15 @@ def genie_state(user_id: CurrentUser) -> dict:
         "order": state.get("order"),
         "mode": "gemini" if os.getenv("GEMINI_API_KEY") else "guided",
     }
+
+
+@router.get("/genie/suggestions")
+def genie_suggestions(database: Connection, user_id: CurrentUser) -> SuggestionList:
+    customer = get_customer(database, user_id)
+    cart = view_cart(database, user_id).model_dump()
+    filters = SearchFilters(limit=30, max_price=max(0, int(customer["budget"]) - cart["total"]))
+    result = search_restaurants(database, user_id, filters).model_dump()
+    return SuggestionList(items=starter_choices(result, customer, cart))
 
 
 @router.post("/genie/chat")

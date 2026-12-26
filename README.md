@@ -6,6 +6,8 @@ Order from a simulated food catalog through Genie chat or an MCP-capable client.
 
 Choose **Try a demo** for a temporary vegetarian Bengaluru profile. The demo mints a fresh bearer, so each visitor gets a separate cart. To test email login, choose **Create an account**, enter your own test credentials, sign out from **Profile**, and sign back in. The app does not ship shared passwords.
 
+The chat opens with **Suggested for you**, a selection of catalog dishes that fit your city, diet, allergens, and remaining budget. You can also type “suggest something” and tap a dish to add it and review a preview. Food photos are illustrative.
+
 Try “order a dosa,” then “make it two,” and confirm the updated preview. The tracker runs through five simulated delivery stages.
 
 ## Local setup
@@ -50,6 +52,7 @@ base=https://twiggy-genie-production-8be2be18.up.railway.app
 .venv/bin/python scripts/smoke_phase4.py "$base"
 .venv/bin/python scripts/smoke_phase5.py "$base"
 .venv/bin/python scripts/smoke_phase6.py "$base"
+.venv/bin/python scripts/smoke_suggestions.py "$base"
 .venv/bin/python scripts/eval_genie.py "$base" --output eval-result.json
 ```
 
@@ -78,6 +81,6 @@ Gemini handled the search-planning step on 25 intents. 17 used a guided step, in
 
 ## AI usage log
 
-Codex drafted implementation, documentation, tests, and deployment commands. It inspected the supplied brief and dataset, tested local PostgreSQL, ran desktop and mobile browser checks, verified the Railway API, and used MCP Inspector. The user created the GitHub and Railway projects, connected GitHub, and set the Neon database variable. The eval runner scores observed API outcomes. The published report records Gemini, guided, and provider fallback per intent.
+Codex drafted implementation, documentation, tests, and deployment commands. It inspected the supplied brief and dataset, tested local PostgreSQL, ran desktop and mobile browser checks, verified the Railway API, and used MCP Inspector. The user created the GitHub and Railway projects, connected GitHub, and set the Neon database variable. The food images were generated for the app. The eval runner scores observed API outcomes. The published report records Gemini, guided, and provider fallback per intent.
 
 [Architecture](ARCHITECTURE.md) · [Submission checklist](SUBMISSION.md)

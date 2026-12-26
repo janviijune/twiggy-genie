@@ -48,7 +48,16 @@ def parse_intent(text: str, profile: dict) -> Intent:
         result.eta = int(eta[1])
     result.dessert = bool(re.search(r"\b(dessert|something sweet)\b", text))
     result.light = bool(re.search(r"\b(light|healthy)\b", text))
-    result.browse = bool(re.match(r"^(show|find|suggest|recommend|browse)\b", text))
+    result.browse = bool(re.match(
+        r"^(?:(?:please|can you|could you) )?(?:show|find|suggest|recommend|browse)\b"
+        r"|^(?:what do you (?:suggest|recommend)|what (?:can|should) i eat|give me (?:some )?(?:suggestions|options))\??$",
+        text,
+    ))
+    if result.browse and re.fullmatch(
+        r"(?:what do you (?:suggest|recommend)|what (?:can|should) i eat|give me (?:some )?(?:suggestions|options))[?.!]*",
+        text,
+    ):
+        return result
     result.less_spicy = "less spicy" in text or "milder" in text
     if re.search(r"\b(extra spicy|very spicy)\b", text):
         result.spice = 5
@@ -98,7 +107,8 @@ def parse_intent(text: str, profile: dict) -> Intent:
         r"\b(?:i|am|want|order|something|get|me|add|a|an|the|please|for|office|that|arrives|in|"
         r"jain|vegetarian|veg|eggetarian|light|healthy|extra|very|spicy|milder|less|"
         r"nice|dinner|lunch|food|meal|dessert|sweet|show|find|suggest|recommend|browse|"
-        r"swap|replace|paneer for something|with|and|to|now)\b", " ", cleaned
+        r"swap|replace|paneer for something|with|and|to|now|can|could|you|some|option|options|"
+        r"suggestions|dishes|restaurants|good|tasty)\b", " ", cleaned
     )
     cleaned = re.sub(r"[^a-z\s]", " ", cleaned)
     result.query = " ".join(word.removesuffix("s") if word in {"biryanis", "dosas", "samosas"}
