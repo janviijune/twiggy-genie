@@ -2,6 +2,7 @@ import re
 
 from backend.app.database import database_session
 from backend.app.food_rules import compatible
+from backend.app.genie_intent import item_matches, parse_intent
 from backend.app.restaurant_search import CITY_CENTERS, travel_minutes
 
 QUESTION = re.compile(
@@ -93,7 +94,11 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
     if not dish_names and not dish_id and re.search(r"\b(?:it|they|that|those|and)\b", question):
         dish_names = topic.get("dishes", [])
 
-    if not dish_names and not dish_id and not names:
+    intent = parse_intent(text, profile)
+    broad_menu = not (dish_names or dish_id or names) and bool(
+        intent.cuisine or re.search(r"\b(?:dishes|meals|food|options|cheapest|quickest)\b", question)
+    )
+    if not (dish_names or dish_id or names or broad_menu):
         open_places = [row for row in selected if row["is_open"]]
         if re.search(r"\bcuisines?\b", question):
             cuisines = ", ".join(sorted({row["cuisine"] for row in open_places}))
@@ -112,10 +117,17 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
         matches = dishes
     if not names:
         matches = [row for row in matches if places[row["restaurant_id"]]["is_open"]]
+    if broad_menu or intent.allergens or intent.spice:
+        matches = [row for row in matches if item_matches(row, intent, profile)
+                   and (intent.spice is None or row["spice_level"] >= intent.spice)]
+    if broad_menu and intent.cuisine:
+        matches = [row for row in matches if places[row["restaurant_id"]]["cuisine"] == intent.cuisine]
     budget = re.search(r"\b(under|below|within|up to) (?:(?:rs|rupees) )?(\d+)", question)
     if budget:
         cap = int(budget[2]) - (budget[1] in {"under", "below"})
         matches = [row for row in matches if row["price"] <= cap]
+    if intent.eta is not None and city == profile["city"]:
+        matches = [row for row in matches if row["prep_minutes"] + travel_minutes(places[row["restaurant_id"]], profile) <= intent.eta]
     if not matches:
         return f"I couldn’t find a matching menu entry in {city or 'the catalog'}. What dish or city should I check?", {"city": city}
 
@@ -151,4 +163,4 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
             break
     if allergens_question:
         facts.append("Allergen tags can vary by restaurant. The catalog doesn’t include cross-contact information.")
-    return "Here’s what I found in the catalog:\n\n" + "\n\n".join(facts), {"dishes": dish_names, "restaurants": names, "city": city}
+    return "Here’s what I found in the catalog:\n\n" + "\n\n".join(facts), {"dishes": dish_names or sorted(seen), "restaurants": names, "city": city}

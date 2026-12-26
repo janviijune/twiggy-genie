@@ -85,6 +85,8 @@ async def check(origin):
         counts = await ask("How many restaurants are in the catalog?")
         assert "120 restaurants" in counts and "3,000 menu entries" in counts
         assert "Mumbai" in await ask("Which cities do you cover?")
+        answer = await ask("What spicy vegetarian dishes are available under ₹300 in Bengaluru?")
+        assert "Here’s what I found in the catalog" in answer and "₹" in answer
         answer = await ask("How much is Mysore Masala Dosa in Bengaluru?")
         assert "Mysore Masala Dosa" in answer and "₹" in answer
         answer = await ask("And the allergens?")
