@@ -111,8 +111,19 @@ def advance_cart_version(database: Database, user_id: UUID) -> None:
     database.execute("UPDATE users SET cart_version = cart_version + 1 WHERE id = %s", (user_id,))
 
 
-def set_quantity(database: Database, user_id: UUID, dish_id: str, quantity: int) -> Cart:
+def set_quantity(
+    database: Database, user_id: UUID, dish_id: str, quantity: int, *, increment: bool = False,
+) -> Cart:
     customer = get_customer(database, user_id, lock=True)
+    if increment and quantity > 0:
+        current = database.execute(
+            "SELECT quantity FROM cart_lines WHERE user_id = %s AND dish_id = %s",
+            (user_id, dish_id),
+        ).fetchone()
+        if current:
+            quantity += current["quantity"]
+        if quantity > 99:
+            raise HTTPException(409, "The cart supports at most 99 units per dish.")
     if quantity == 0:
         changed = database.execute(
             "DELETE FROM cart_lines WHERE user_id = %s AND dish_id = %s", (user_id, dish_id)

@@ -7,10 +7,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
+from starlette.routing import Route
 
 from backend.app.auth import router as auth_router
 from backend.app.catalog import initialize_database
 from backend.app.commerce import router as commerce_router
+from backend.app.mcp_server import MCP_PATH, mcp, mcp_http
 
 
 @asynccontextmanager
@@ -18,12 +20,14 @@ async def lifespan(app: FastAPI):
     database_url = os.getenv("DATABASE_URL")
     if database_url:
         await run_in_threadpool(initialize_database, database_url)
-    yield
+    async with mcp.session_manager.run():
+        yield
 
 
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(commerce_router)
+app.router.routes.append(Route(MCP_PATH, endpoint=mcp_http))
 frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 
 

@@ -23,18 +23,21 @@ ALLOWED_DISH_TYPES = {
 }
 
 
-class Restaurant(BaseModel):
+class RestaurantSummary(BaseModel):
     id: str
     name: str
     city: str
     cuisine: str
-    description: str
     lat: float
     lng: float
     rating: float
     open_hours: str
     is_open: bool
     price_band: int
+
+
+class Restaurant(RestaurantSummary):
+    description: str
 
 
 class Dish(BaseModel):

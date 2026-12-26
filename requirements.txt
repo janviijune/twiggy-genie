@@ -4,3 +4,4 @@ psycopg[binary]==3.3.11
 argon2-cffi==25.1.0
 email-validator==2.4.0
 python-dotenv==1.2.4
+mcp==1.30.0
