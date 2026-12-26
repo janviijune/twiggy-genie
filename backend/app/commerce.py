@@ -2,6 +2,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Query
+from fastapi.responses import JSONResponse
 
 from backend.app import checkout, restaurant_search
 from backend.app.auth import Connection, CurrentUser
@@ -38,9 +39,12 @@ def preview_order(database: Connection, user_id: CurrentUser) -> Preview:
     return checkout.preview_order(database, user_id)
 
 
-@router.post("/orders", status_code=201)
-def place_order(body: PlaceOrder, database: Connection, user_id: CurrentUser) -> Order:
-    return checkout.place_order(database, user_id, body)
+@router.post("/orders", status_code=201, response_model=Order)
+def place_order(body: PlaceOrder, database: Connection, user_id: CurrentUser) -> Order | JSONResponse:
+    result = checkout.place_order(database, user_id, body)
+    if isinstance(result, checkout.SecondConfirmationRequired):
+        return JSONResponse(result.model_dump(), status_code=409)
+    return result
 
 
 @router.get("/orders/{order_id}")

@@ -13,7 +13,7 @@ The server uses stateless Streamable HTTP with JSON responses. Clients should se
 | `add_to_cart` | `dish_id`, optional `quantity` and `replace` | Updated cart. Adds one by default, replaces the quantity when `replace=true`, and removes a line when `quantity=0`. |
 | `view_cart` | No inputs | Current user's cart |
 | `preview_order` | No inputs | Current cart snapshot and expiring confirmation ID |
-| `place_order` | `confirmation_id`, optional `confirm_high_total` | Placed order, after the caller confirms the preview and supplies the extra acknowledgement if required |
+| `place_order` | `confirmation_id`, optional `confirm_high_total` | Placed order. Above ₹2,000, first call without the extra flag and ask for another explicit approval before retrying with `confirm_high_total: true`. |
 | `track_order` | `order_id` | Order snapshot and current status |
 | `cancel_order` | `order_id` | Cancelled order, if still in the cancellation window |
 

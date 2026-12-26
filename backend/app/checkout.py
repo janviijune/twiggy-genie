@@ -7,7 +7,8 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.database import Database
-from backend.app.restaurant_search import compatible, get_customer, travel_minutes
+from backend.app.food_rules import compatible
+from backend.app.restaurant_search import get_customer, travel_minutes
 
 HIGH_TOTAL = 2_000
 TIMELINE = (
@@ -55,7 +56,12 @@ class PlaceOrder(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     confirmation_id: UUID
-    confirm_high_total: bool = False
+    confirm_high_total: bool = Field(default=False, strict=True)
+
+
+class SecondConfirmationRequired(BaseModel):
+    code: Literal["second_confirmation_required"] = "second_confirmation_required"
+    detail: str = "This order is above ₹2,000. Ask the user to confirm again."
 
 
 class Order(BaseModel):
@@ -169,22 +175,40 @@ def preview_order(database: Database, user_id: UUID) -> Preview:
     )
 
 
-def place_order(database: Database, user_id: UUID, confirmation: PlaceOrder) -> Order:
+def place_order(
+    database: Database, user_id: UUID, confirmation: PlaceOrder,
+) -> Order | SecondConfirmationRequired:
     customer = get_customer(database, user_id, lock=True)
     preview = database.execute(
-        """SELECT * FROM order_previews
+        """SELECT *, expires_at <= clock_timestamp() AS expired FROM order_previews
            WHERE id = %s AND user_id = %s FOR UPDATE""",
         (confirmation.confirmation_id, user_id),
     ).fetchone()
     if preview is None:
         raise HTTPException(404, "Order preview not found.")
-    if preview["used_at"] or preview["cart_version"] != customer["cart_version"]:
+    if preview["used_at"]:
         raise HTTPException(409, "The preview is no longer valid. Preview the cart again.")
+    if preview["expired"]:
+        raise HTTPException(409, "The preview expired. Preview the cart again.")
     cart = load_cart(database, user_id, customer, validate=True)
-    if cart.model_dump(mode="json") != preview["snapshot"]:
-        raise HTTPException(409, "The cart changed. Preview the cart again.")
-    if cart.total > HIGH_TOTAL and not confirmation.confirm_high_total:
-        raise HTTPException(409, "An order above ₹2,000 needs a second confirmation.")
+    if (preview["cart_version"] != customer["cart_version"]
+            or cart.model_dump(mode="json") != preview["snapshot"]):
+        raise HTTPException(409, "The cart or profile changed. Preview the cart again.")
+
+    if cart.total > HIGH_TOTAL:
+        if not confirmation.confirm_high_total:
+            first_approval = database.execute(
+                """UPDATE order_previews
+                   SET first_approved_at = COALESCE(first_approved_at, clock_timestamp())
+                   WHERE id = %s AND expires_at > clock_timestamp()
+                   RETURNING first_approved_at""",
+                (confirmation.confirmation_id,),
+            ).fetchone()
+            if first_approval is None:
+                raise HTTPException(409, "The preview expired. Preview the cart again.")
+            return SecondConfirmationRequired()
+        if preview["first_approved_at"] is None:
+            raise HTTPException(409, "Approve the preview once before the second confirmation.")
 
     consumed = database.execute(
         """UPDATE order_previews SET used_at = clock_timestamp()

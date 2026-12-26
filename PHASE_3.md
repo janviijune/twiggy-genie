@@ -4,7 +4,7 @@
 
 - Search filters restaurants by the signed-in user's city, cuisine, rating, and availability. The dish filters apply to the same eligible dish, including vegetarian status, price, ETA, and minimum spice. Search also respects the profile's diet and allergens.
 - Menu and cart totals use the official catalog IDs and rupee prices. Setting a cart quantity replaces it. Zero removes the line. The same checks run when an item is added, when a preview is built, and when the order is placed.
-- A preview issues a five-minute confirmation ID and records the cart version, line items, and total. Checkout locks the user's cart and preview in Postgres, checks the live cart and preview, consumes the ID, and creates the order in the same transaction. Orders above ₹2,000 require the additional `confirm_high_total` acknowledgement. The later Genie flow will collect explicit user approval for the preview.
+- A preview issues a five-minute confirmation ID and records the cart version, line items, and total. Checkout locks the user's cart and preview in Postgres, checks the live cart and preview, consumes the ID, and creates the order in the same transaction. Orders above ₹2,000 require a first placement request followed by a separate `confirm_high_total` acknowledgement for the same preview. The later Genie flow will collect explicit user approval for the preview.
 - The simulator calculates progress from a saved timestamp. Reloading the page or restarting the app keeps the same order timeline. Stages start at 0, 8, 16, 24, and 32 seconds. Users may cancel while an order is `PLACED` or `ACCEPTED`.
 
 ## ETA and catalog assumptions
@@ -25,7 +25,7 @@ All routes below require `Authorization: Bearer <token>`. Open [Swagger UI](http
 | `GET /api/cart` | Current user's cart |
 | `PUT /api/cart/items/{dish_id}` | `{"quantity":2}`, for example |
 | `POST /api/orders/preview` | Current cart |
-| `POST /api/orders` | `{"confirmation_id":"..."}`, with `"confirm_high_total":true` after additional approval for an order above ₹2,000 |
+| `POST /api/orders` | `{"confirmation_id":"..."}`. Above ₹2,000, send a separate request with `"confirm_high_total":true` after the second explicit approval. |
 | `GET /api/orders/{order_id}` | Order ID |
 | `POST /api/orders/{order_id}/cancel` | Order ID |
 

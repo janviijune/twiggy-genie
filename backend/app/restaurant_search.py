@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app.database import Database
+from backend.app.food_rules import compatible
 
 CITY_CENTERS = {
     "Bengaluru": (12.9716, 77.5946),
@@ -14,12 +15,6 @@ CITY_CENTERS = {
     "Hyderabad": (17.3850, 78.4867),
     "Chennai": (13.0827, 80.2707),
     "Pune": (18.5204, 73.8567),
-}
-ALLOWED_DISH_TYPES = {
-    "veg": {"veg"},
-    "jain": {"veg"},
-    "eggetarian": {"veg", "egg"},
-    "nonveg": {"veg", "egg", "nonveg"},
 }
 
 
@@ -87,17 +82,6 @@ def get_customer(database: Database, user_id: UUID, *, lock: bool = False) -> di
     if customer is None:
         raise HTTPException(401, "The account is unavailable.")
     return customer
-
-
-def compatible(dish: dict, customer: dict) -> bool:
-    if dish["veg_type"] not in ALLOWED_DISH_TYPES[customer["diet"]]:
-        return False
-    if customer["diet"] == "jain" and not dish["jain_friendly"]:
-        return False
-    allergens = set(dish["allergens"])
-    if dish["veg_type"] == "egg":
-        allergens.add("egg")
-    return allergens.isdisjoint(customer["allergens"])
 
 
 def travel_minutes(restaurant: dict, customer: dict) -> int:

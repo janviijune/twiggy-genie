@@ -154,10 +154,15 @@ async def preview_order() -> Preview:
 
 
 @mcp.tool(structured_output=True)
-async def place_order(confirmation_id: UUID, confirm_high_total: bool = False) -> Order:
-    """Place an approved preview. For totals above ₹2,000, obtain a second explicit approval first."""
+async def place_order(
+    confirmation_id: UUID, confirm_high_total: Annotated[bool, Field(strict=True)] = False,
+) -> Order:
+    """Place an approved preview. If asked for a second approval, ask the user before retrying."""
     confirmation = PlaceOrder(confirmation_id=confirmation_id, confirm_high_total=confirm_high_total)
-    return await commerce_call(checkout.place_order, confirmation)
+    result = await commerce_call(checkout.place_order, confirmation)
+    if isinstance(result, checkout.SecondConfirmationRequired):
+        raise ToolError(result.detail)
+    return result
 
 
 @mcp.tool(annotations=READ_ONLY, structured_output=True)

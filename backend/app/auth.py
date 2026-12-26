@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringCo
 from pydantic import field_serializer, field_validator, model_validator
 
 from backend.app.database import Database, get_database
+from backend.app.food_rules import normalize_allergens
 
 router = APIRouter(prefix="/api")
 bearer = HTTPBearer(auto_error=False)
@@ -36,8 +37,8 @@ class EvalProfile(BaseModel):
 
     @field_validator("allergens")
     @classmethod
-    def normalize_allergens(cls, allergens: list[str]) -> list[str]:
-        return sorted({value.lower().replace("-", "_").replace(" ", "_") for value in allergens})
+    def canonical_allergens(cls, allergens: list[str]) -> list[str]:
+        return normalize_allergens(allergens)
 
     @field_serializer("budget", when_used="json")
     def serialize_budget(self, value: Decimal) -> float:
