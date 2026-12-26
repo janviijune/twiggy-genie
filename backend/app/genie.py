@@ -462,7 +462,14 @@ async def chat(turn: Turn, request: Request, user_id: CurrentUser,
                                 emit("tool", {"name": name, "status": "error", "message": error})
                                 raise ToolFailure(error)
                             data = result.structuredContent
-                            emit("tool", {"name": name, "status": "done"})
+                            completed = {"name": name, "status": "done"}
+                            if name in {"view_cart", "add_to_cart", "preview_order"}:
+                                cart = data["cart"] if name == "preview_order" else data
+                                completed["cart_summary"] = {
+                                    "quantity": sum(item["quantity"] for item in cart["items"]),
+                                    "total": cart["total"],
+                                }
+                            emit("tool", completed)
                             if name in {"view_cart", "add_to_cart"}:
                                 emit("cart", data)
                             return data

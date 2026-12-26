@@ -58,7 +58,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 .entry.user p { background: var(--blush); border-bottom-right-radius: 4px; }
 .entry.genie p { background: #fff4f7; border-bottom-left-radius: 4px; }
 .tool-card { max-width: 410px; border: 1px solid var(--line); border-radius: 11px; overflow: hidden; background: #fff9fb; }
-.tool-card button { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 7px 10px; font-size: 14px; }
+.tool-card .tool-heading { display: flex; align-items: center; gap: 9px; width: 100%; text-align: left; padding: 7px 10px; font-size: 14px; }
 .tool-card small { margin-left: auto; font-size: 12px; color: #3e6559; }
 .tool-card .tool-error { color: #963850; }
 .tool-icon { display: grid; place-items: center; width: 25px; height: 25px; border-radius: 8px; color: var(--berry); background: var(--blush); }

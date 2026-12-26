@@ -21,16 +21,24 @@ const stageNames = ["Placed", "Accepted", "Preparing", "On the way", "Delivered"
 
 function ToolCard({ tool }) {
   const [open, setOpen] = useState(false);
+  const cart = tool.cart_summary;
+  const cartDetail = cart && (cart.quantity === 0 ? "Your cart is empty."
+    : `${cart.quantity} ${cart.quantity === 1 ? "item" : "items"} · Total ${money.format(cart.total)}`);
+  const args = Object.entries(tool.args || {}).map(([key, value]) => `${label(key)}: ${value}`).join(" · ");
+  const detail = tool.message || cartDetail || args;
+  const Heading = detail ? "button" : "div";
+  const control = detail ? { type: "button", "aria-expanded": open, onClick: () => setOpen(!open) } : {};
+
   return <div className="tool-card">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+    <Heading className="tool-heading" {...control}>
       <span className="tool-icon"><Utensils size={14} /></span>
-      <span>{tool.name.replaceAll("_", " ")}</span>
+      <span>{label(tool.name[0].toUpperCase() + tool.name.slice(1))}</span>
       <small className={tool.status === "error" ? "tool-error" : ""}>{tool.status === "running" ? "Running…" : tool.status === "error" ? "Blocked" : "Done"}</small>
-      <motion.span animate={{ rotate: open ? 180 : 0 }}><ChevronDown size={16} /></motion.span>
-    </button>
+      {detail && <motion.span animate={{ rotate: open ? 180 : 0 }}><ChevronDown size={16} /></motion.span>}
+    </Heading>
     <AnimatePresence initial={false}>
-      {open && <motion.div className="tool-detail" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
-        {tool.message || Object.entries(tool.args || {}).map(([key, value]) => `${label(key)}: ${value}`).join(" · ") || "No arguments"}
+      {open && detail && <motion.div className="tool-detail" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
+        {detail}
       </motion.div>}
     </AnimatePresence>
   </div>;

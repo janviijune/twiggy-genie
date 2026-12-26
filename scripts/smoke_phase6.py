@@ -39,8 +39,17 @@ async def check(origin):
         assert edited["confirmation_id"] != preview["confirmation_id"]
         assert last_event(await chat(approval(preview)), "order") is None
         assert last_event(await chat({"text": "yes and cancel"}), "order") is None
-        reviewed = last_event(await chat({"action": "review"}), "preview")
+        review = await chat({"action": "review"})
+        reviewed = last_event(review, "preview")
         assert reviewed["cart"] == edited["cart"]
+        summaries = {
+            data["name"]: data["cart_summary"]
+            for name, data in review if name == "tool" and "cart_summary" in data
+        }
+        assert summaries == {
+            name: {"quantity": 2, "total": reviewed["cart"]["total"]}
+            for name in ("view_cart", "preview_order")
+        }
         placed = last_event(await chat({"text": "yes", "approval_step": 1}), "order")
         assert placed["cart"] == edited["cart"]
         tracker_path = "/api/orders/" + placed["order_id"] + "/events"
