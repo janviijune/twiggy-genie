@@ -39,7 +39,7 @@ A container host can build from the root `Dockerfile`. Point its health check at
 
 The Cloud preview serves the app on port 3000 and restarts when the workspace wakes. It requires the workspace owner's sign-in. The local HTTP checks passed for HTML, JavaScript, CSS, health JSON, and a missing API route. The deployment image passed a smoke check with `PORT=3100`. Its Cloud build used a temporary Dockerfile with the workspace CA supplied as a BuildKit secret.
 
-The public Render deployment needs an authenticated Render session and an accessible GitHub repository. The intended service is a Docker Web Service on branch `main`, with the root `Dockerfile` and health check path `/api/health`. After each deployment, verify that both `/` and `/api/health` respond without authentication.
+The public Railway deployment builds the root `Dockerfile` from GitHub branch `main`. Verified unauthenticated HTTP 200 responses from the homepage, JavaScript, CSS, and `/api/health`. The health response was `{"status":"ok"}`. [Live Railway service](https://twiggy-genie-production-8be2be18.up.railway.app/)
 
 ## Files to read
 

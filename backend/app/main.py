@@ -1,11 +1,37 @@
+import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
-app = FastAPI(title="Twiggy Genie")
+from backend.app.auth import router as auth_router
+from backend.app.catalog import initialize_database
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        await run_in_threadpool(initialize_database, database_url)
+    yield
+
+
+app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
+app.include_router(auth_router)
 frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request, exception: RequestValidationError) -> JSONResponse:
+    details = [
+        {"loc": error["loc"], "msg": error["msg"], "type": error["type"]}
+        for error in exception.errors()
+    ]
+    return JSONResponse({"detail": details}, status_code=422)
 
 
 @app.get("/api/health")
