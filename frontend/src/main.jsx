@@ -99,6 +99,7 @@ function App() {
   const [restaurantNames, setRestaurantNames] = useState({});
   const [mode, setMode] = useState("guided");
   const [entries, setEntries] = useState([]);
+  const [replies, setReplies] = useState([]);
   const [text, setText] = useState("");
   const [partial, setPartial] = useState("");
   const [error, setError] = useState("");
@@ -126,6 +127,7 @@ function App() {
     setStarterSuggestions(null);
     setSuggestionsError(false);
     setEntries([]);
+    setReplies([]);
     setText("");
     setError("");
     setCartError("");
@@ -190,7 +192,7 @@ function App() {
     if (genieOpen && (entries.length || preview)) {
       messages.current.scrollTop = messages.current.scrollHeight;
     }
-  }, [genieOpen, entries, preview]);
+  }, [genieOpen, entries, preview, busy]);
 
   function openGenie() {
     genie.current.showModal();
@@ -206,8 +208,10 @@ function App() {
     busyRef.current = true;
     setBusy(true);
     setError("");
+    setReplies([]);
     if (shownText) addEntry("user", { text: shownText });
     setText("");
+    let suggestions;
     try {
       await stream("/api/genie/chat", {
         token, body,
@@ -220,8 +224,13 @@ function App() {
             if (data.status === "PLACED") setCart({ items: [], total: 0 });
           }
           if (event === "partial") setPartial(data.text);
-          if (event === "message") { setPartial(""); addEntry("genie", data); }
-          if (event === "suggestions") addEntry("suggestions", data);
+          if (event === "message") {
+            setPartial("");
+            addEntry("genie", data);
+            if (suggestions) addEntry("suggestions", suggestions);
+          }
+          if (event === "suggestions") suggestions = data;
+          if (event === "replies") setReplies(data.items);
           if (event === "dish_added") addEntry("dish-added", data);
           if (event === "error") setError(data.message);
           if (event === "done" && data.mode !== "guided") setMode(data.mode);
@@ -360,6 +369,9 @@ function App() {
             </motion.section>}
           </AnimatePresence>
           {busy && <p className="working" role="status"><Sparkles size={15} /> {partial || "Working on it…"}</p>}
+          {!busy && replies.length > 0 && <div className="prompt-chips follow-up-chips" aria-label="Suggested replies">
+            {replies.map((reply) => <button type="button" key={reply} onClick={() => sendText(reply)}><Sparkles size={15} />{reply}</button>)}
+          </div>}
         </div>
         <div className="composer-area">
           {error && <p className="error" role="alert">{error}</p>}

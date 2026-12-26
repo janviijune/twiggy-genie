@@ -54,7 +54,52 @@ async def check(origin):
         added = last_event(trace, "dish_added")["item"]
         assert "dosa" in added["name"].casefold()
         assert added["dish_id"] == last_event(trace, "preview")["cart"]["items"][0]["dish_id"]
+
+        token = await mint()
+        headers = {"Authorization": f"Bearer {token}"}
+        trace = await events(client, "/api/genie/chat", token, {"text": "want to eat spicy foof"})
+        spicy = last_event(trace, "suggestions")["items"]
+        assert spicy and last_event(trace, "preview") is None
+        assert last_event(trace, "replies")["items"] == ["Something cheaper", "Something faster"]
+        assert spicy[0]["name"] in last_event(trace, "message")["text"]
+        trace = await events(client, "/api/genie/chat", token, {"text": "under ₹300"})
+        refined = last_event(trace, "suggestions")["items"]
+        assert refined and all(item["price"] < 300 for item in refined)
+        for item in refined:
+            response = await client.get(f"/api/restaurants/{item['restaurant_id']}/menu", headers=headers)
+            response.raise_for_status()
+            dish = next(dish for dish in response.json()["dishes"] if dish["id"] == item["dish_id"])
+            assert dish["spice_level"] >= 3 and dish["veg_type"] == "veg" and "peanut" not in dish["allergens"]
+        trace = await events(client, "/api/genie/chat", token, {
+            "action": "select_suggestion", "dish_id": refined[0]["dish_id"],
+        })
+        preview = last_event(trace, "preview")
+        assert preview["cart"]["total"] < 300 and last_event(trace, "order") is None
+
+        async def ask(text):
+            trace = await events(client, "/api/genie/chat", token, {"text": text})
+            assert last_event(trace, "error") is None and last_event(trace, "order") is None
+            assert all(event not in {"cart", "preview_cleared", "dish_added"} for event, _ in trace)
+            return last_event(trace, "message")["text"]
+
+        counts = await ask("How many restaurants are in the catalog?")
+        assert "120 restaurants" in counts and "3,000 menu entries" in counts
+        assert "Mumbai" in await ask("Which cities do you cover?")
+        answer = await ask("How much is Mysore Masala Dosa in Bengaluru?")
+        assert "Mysore Masala Dosa" in answer and "₹" in answer
+        answer = await ask("And the allergens?")
+        assert "Mysore Masala Dosa" in answer and "Listed allergen tags" in answer
+        answer = await ask("What are the hours for Chaat Hub 1?")
+        response = await client.get("/api/restaurants/R001/menu", headers=headers)
+        response.raise_for_status()
+        assert response.json()["restaurant"]["open_hours"] in answer
+        assert "doesn’t include nutrition" in await ask("How many calories are in it?")
+        current = await client.get("/api/genie/state", headers=headers)
+        current.raise_for_status()
+        assert current.json()["preview"]["confirmation_id"] == preview["confirmation_id"]
     print("Starter cards, chat options, and photo metadata for exact-dish previews passed.")
+    print("Casual typo, budget follow-up, and retained spice, diet, and allergen constraints passed.")
+    print("Catalog facts, multi-turn allergen questions, and read-only cart state passed.")
 
 
 if __name__ == "__main__":

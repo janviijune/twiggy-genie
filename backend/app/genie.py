@@ -3,7 +3,9 @@ import json
 import os
 import re
 from contextlib import asynccontextmanager
+from dataclasses import asdict
 from datetime import datetime, timezone
+from difflib import SequenceMatcher
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -20,7 +22,8 @@ from starlette.responses import StreamingResponse
 from backend.app.auth import Connection, CurrentUser, bearer
 from backend.app.checkout import track_order, view_cart
 from backend.app.database import database_session
-from backend.app.genie_intent import Intent, item_matches, parse_intent
+from backend.app.genie_catalog import catalog_answer, is_catalog_question
+from backend.app.genie_intent import Intent, item_matches, parse_intent, refine_suggestions
 from backend.app.genie_model import model_search
 from backend.app.restaurant_search import SearchFilters, get_customer, search_restaurants
 
@@ -233,11 +236,31 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             raise
         state.pop("limit", None)
         state.pop("last_request", None)
+        state.pop("last_intent", None)
         state["order"] = order
         emit("preview_cleared", {})
         emit("order", order)
         await persist()
         return "Order placed. You can follow its progress in the tracker."
+
+    if action == "message" and re.fullmatch(r"(?:what can you do|how can you help|help)[?!. ]*", text, re.I):
+        emit("replies", {"items": ["What’s good?", "What cuisines are available?", "Which cities do you cover?"]})
+        return "I can look up dishes, prices, restaurant hours and allergen tags, or find something that fits your taste and budget. What would you like to try?"
+    if action == "message" and re.fullmatch(r"(?:thanks|thank you|thanks genie)[!. ]*", text, re.I):
+        return "You’re welcome!"
+    if action == "message" and is_catalog_question(text):
+        topic = state.get("catalog_topic", {})
+        answer, new_topic = await run_in_threadpool(catalog_answer, text, profile, topic)
+        if answer.startswith("Which dish or restaurant") and os.getenv("GEMINI_API_KEY"):
+            try:
+                model_args, usage = await model_search(text, new_topic.get("city") or profile["city"], profile["diet"])
+                metrics.update(mode="gemini", **usage)
+                if model_args.get("q"):
+                    answer, new_topic = await run_in_threadpool(catalog_answer, text, profile, topic, model_args["q"])
+            except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+                metrics.update(mode="guided_fallback", estimated_cost_usd=None)
+        state["catalog_topic"] = new_topic
+        return answer
 
     state.pop("pending", None)
     emit("preview_cleared", {})
@@ -252,7 +275,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             saved = state.get("suggestions", {})
             cards = saved.get("items", [])
             request_text = saved.get("request", "")
-            intent = parse_intent(request_text, profile)
+            intent = Intent(**saved["intent"]) if "intent" in saved else parse_intent(request_text, profile)
             if intent.total is None:
                 intent.total = int(profile["budget"])
         selected = next((card for card in cards if card["dish_id"] == turn.dish_id), None)
@@ -273,6 +296,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         emit("dish_added", {"item": suggestion_card(dish, menu["restaurant"]).model_dump(),
                             "quantity": intent.quantity})
         state["last_request"] = request_text
+        state["last_intent"] = asdict(intent)
         state["limit"] = intent.total
         state.pop("suggestions", None)
         message = await preview()
@@ -299,7 +323,15 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         emit("order", order)
         return f"Your order is {order['status'].replace('_', ' ').lower()}."
 
-    intent = parse_intent(text, profile)
+    if re.fullmatch(r"(?:hi|hey|hello|hey genie|hello genie)[!. ]*", text, re.I):
+        emit("replies", {"items": ["What’s good?", "I’m craving something spicy", "Suggest a dessert"]})
+        return "Hey! Tell me what you’re craving. I can find something spicy, quick, or within your budget."
+
+    saved = state.get("suggestions", {})
+    refined = None
+    if saved.get("items") and "intent" in saved:
+        refined = refine_suggestions(text, Intent(**saved["intent"]), saved["items"], saved["cart_total"])
+    intent = refined or parse_intent(text, profile)
     if intent.unsafe_request:
         emit("outcome", {"kind": "refused"})
         return "That dish conflicts with your allergy settings. Would you like an alternative?"
@@ -310,7 +342,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             emit("outcome", {"kind": "clarify"})
             return "Which dish would you like me to change?"
         old = cart["items"][0]
-        previous = parse_intent(state.get("last_request", ""), profile)
+        previous = Intent(**state["last_intent"]) if "last_intent" in state else parse_intent(state.get("last_request", ""), profile)
         if intent.quantity_edit:
             if state.get("limit") is not None and old["price"] * intent.quantity > state["limit"]:
                 return f"That quantity exceeds the ₹{state['limit']} limit. How many should I keep?"
@@ -340,6 +372,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
                       intent.diet, intent.allergens, intent.spice, intent.total is not None, intent.eta))
     if not has_target:
         emit("outcome", {"kind": "clarify"})
+        emit("replies", {"items": ["I’m craving something spicy", "Find a light meal", "Suggest a dessert"]})
         return "What kind of food are you in the mood for?"
 
     cart = await call("view_cart")
@@ -366,10 +399,12 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         filters["max_eta_minutes"] = intent.eta
     original_filters = filters.copy()
     original_query = intent.query
-    if os.getenv("GEMINI_API_KEY") and (not intent.browse or intent.query or intent.cuisine):
+    model_query = ""
+    if os.getenv("GEMINI_API_KEY") and refined is None and (not intent.browse or intent.query or intent.cuisine):
         try:
             model_args, usage = await model_search(text, profile["city"], profile["diet"])
             metrics.update(mode="gemini", **usage)
+            model_query = model_args.get("q", "").strip().casefold()
             # Preserve explicit constraints and exact names from the user's request.
             if not any(key in filters for key in ("q", "cuisine")) and not intent.dessert:
                 filters.update(model_args)
@@ -385,16 +420,36 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         intent.query = original_query
         result = await call("search_restaurants", original_filters)
         choices = choices_from(result, intent, profile, cart)
+    if (not choices and not intent.restaurant and original_query and model_query
+            and model_query != original_query and len(original_query.split()) <= 3
+            and SequenceMatcher(None, original_query, model_query).ratio() >= 0.8):
+        intent.query = model_query
+        result = await call("search_restaurants", {**original_filters, "q": model_query})
+        choices = choices_from(result, intent, profile, cart)
+        if choices:
+            intent.browse = True
+            if intent.total is None:
+                intent.total = int(profile["budget"])
+                choices = choices_from(result, intent, profile, cart)
     if not choices:
         emit("outcome", {"kind": "refused"})
+        if refined:
+            return "I couldn’t find a match with that change and your earlier preferences. What would you like to adjust?"
         if intent.restaurant:
             return "I couldn’t find an open match for that restaurant in your city. Which other restaurant would you like?"
+        if intent.spice and intent.total is not None:
+            return f"I couldn’t find a spicy option within ₹{intent.total:,} that fits your preferences. What budget should I try?"
         return "I couldn’t find a dish that fits those constraints. Is there a different dish or cuisine you’d like?"
     if intent.browse:
         picks = [card.model_dump() for card in suggestion_cards(choices)]
-        state["suggestions"] = {"items": picks, "request": text}
+        state["suggestions"] = {"items": picks, "request": text, "intent": asdict(intent), "cart_total": cart["total"]}
         emit("suggestions", {"items": picks})
-        return "Here are dishes that match your search."
+        emit("replies", {"items": ["Something cheaper", "Something faster"]})
+        pick = picks[0]
+        opening = "Here’s a spicy option" if intent.spice else "I’d start with"
+        return (f"{opening}: {pick['name']} from {pick['restaurant_name']}. "
+                f"It’s ₹{pick['price']:,} and takes about {pick['eta_minutes']} minutes. "
+                "Tap a dish to add it, or ask for cheaper or faster options.")
     if not await cart_matches_request(cart, intent, profile, call):
         emit("outcome", {"kind": "clarify"})
         return "An item already in your cart conflicts with this request. Would you like to remove it?"
@@ -404,6 +459,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
     emit("dish_added", {"item": suggestion_card(dish, restaurant).model_dump(), "quantity": intent.quantity})
     emit("partial", {"text": f"I added {intent.quantity} × {dish['name']}. Preparing your preview…"})
     state["last_request"] = text
+    state["last_intent"] = asdict(intent)
     state["limit"] = intent.total
     if intent.cuisine == "Chinese" and "soy" in profile["allergens"]:
         emit("outcome", {"kind": "alternative"})

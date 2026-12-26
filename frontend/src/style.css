@@ -1,10 +1,9 @@
-@import "@fontsource-variable/dm-sans/wght.css";
-@import "@fontsource-variable/playfair-display/wght.css";
-@import "@fontsource-variable/playfair-display/wght-italic.css";
+@import "@fontsource-variable/nunito/wght.css";
+@import "@fontsource-variable/quicksand/wght.css";
 @import "tailwindcss";
 
 :root {
-  font-family: "DM Sans Variable", "Segoe UI", system-ui, sans-serif;
+  font-family: "Nunito Variable", "Segoe UI", system-ui, sans-serif;
   color: #34222c;
   background: #fcecf2;
   font-synthesis: none;
@@ -18,7 +17,7 @@
   --mint: #e2f3e9;
   --peach: #fbe6d7;
   --pink: #f8dce9;
-  --display: "Playfair Display Variable", Georgia, serif;
+  --display: "Quicksand Variable", "Nunito Variable", sans-serif;
 }
 * { box-sizing: border-box; }
 html { scrollbar-gutter: stable; }
@@ -59,6 +58,7 @@ html:has(.chat-panel[open]) { overflow: hidden; overflow-anchor: none; }
 .prompt-chips { display: flex; flex-wrap: wrap; gap: 7px; grid-column: 1 / -1; }
 .prompt-chips button { display: flex; gap: 6px; align-items: center; padding: 7px 9px; border: 1px solid #eac2d3; border-radius: 999px; color: #692748; font-size: 13px; font-weight: 700; background: #fff9fc; transition: transform .16s, border-color .16s; }
 .prompt-chips button:hover { border-color: #d781a1; transform: translateY(-1px); }
+.follow-up-chips { padding: 4px 0 8px; }
 .entry { margin: 0 0 12px; }
 .entry.user { display: flex; justify-content: flex-end; }
 .entry p { display: inline-block; max-width: min(88%, 620px); white-space: pre-wrap; overflow-wrap: anywhere; padding: 10px 14px; border-radius: 14px; line-height: 1.48; }
@@ -184,7 +184,8 @@ legend { margin-bottom: 6px; }
   color: var(--ink);
 }
 .food-card:hover { border-color: #d781a1; box-shadow: 0 5px 15px #8a31591a; }
-.food-card img { display: block; width: 100%; height: clamp(88px, 12.7dvh, 135px); object-fit: cover; background: var(--peach); transition: transform .24s ease; }
+.food-card img, .food-card .food-photo-empty { display: block; width: 100%; height: clamp(88px, 12.7dvh, 135px); object-fit: cover; background: var(--peach); }
+.food-card .food-photo-empty, .added-dish .food-photo-empty { display: grid; place-items: center; color: var(--berry); }
 .food-card-body { display: flex; flex-direction: column; gap: 4px; padding: 9px; width: 100%; flex: 1; }
 .food-card-body > strong { font-size: 14px; line-height: 1.2; overflow-wrap: anywhere; }
 .food-restaurant { color: var(--muted); font-size: 12px; }
@@ -199,7 +200,7 @@ legend { margin-bottom: 6px; }
   .welcome-copy { padding-top: 18px; }
   .food-grid { grid-auto-columns: minmax(135px, 1fr); grid-auto-flow: column; grid-template-columns: unset; overflow-x: auto; padding: 2px 2px 6px; scroll-snap-type: x mandatory; }
   .food-grid li { scroll-snap-align: start; }
-  .food-card img { height: 81px; }
+  .food-card img, .food-card .food-photo-empty { height: 81px; }
 }
 
 .starter-hero {
@@ -216,7 +217,7 @@ legend { margin-bottom: 6px; }
   border-radius: 21px;
 }
 .starter-copy { min-width: 0; }
-.starter-copy em, .welcome-copy em { color: var(--berry); }
+.starter-copy em, .welcome-copy em { color: var(--berry); font-style: normal; }
 .starter-visual {
   position: relative;
   width: clamp(85px, 17vw, 165px);
@@ -239,7 +240,7 @@ legend { margin-bottom: 6px; }
   border: 1px solid #efc6d8;
   border-radius: 17px;
 }
-.added-dish > img { display: block; width: 100%; height: 100%; min-height: 117px; object-fit: cover; background: var(--peach); }
+.added-dish > img, .added-dish .food-photo-empty { width: 100%; height: 100%; min-height: 117px; object-fit: cover; background: var(--peach); }
 .added-dish-copy { display: grid; align-content: center; gap: 3px; min-width: 0; padding: 11px 13px; }
 .added-dish-copy > strong { line-height: 1.23; overflow-wrap: anywhere; }
 .added-state, .added-details { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; }
@@ -255,7 +256,6 @@ legend { margin-bottom: 6px; }
   .prompt-chips { gap: 5px; }
   .prompt-chips button { padding: 5px 7px; gap: 4px; font-size: 11px; }
   .prompt-chips button svg { width: 13px; height: 13px; }
-  .food-card img { height: 81px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .food-card, .food-card img, .prompt-chips button { transition: none; }
@@ -273,7 +273,7 @@ legend { margin-bottom: 6px; }
 .menu-home { scroll-margin-top: 94px; }
 .menu-hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(116px, 38%); align-items: center; gap: clamp(12px, 3vw, 32px); padding: clamp(16px, 3vw, 31px); border: 1px solid #efc6d8; border-radius: 24px; background: radial-gradient(ellipse at top right, #ffd9e8, transparent 65%), #fff4f8; }
 .menu-hero h1 { font-family: var(--display); font-size: clamp(30px, 4.8vw, 60px); line-height: 1.02; font-weight: 740; letter-spacing: -.05em; margin: 5px 0 10px; }
-.menu-hero em { color: var(--berry); }
+.menu-hero em { color: var(--berry); font-style: normal; }
 .menu-hero p { color: var(--muted); }
 .menu-location { display: flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 750; }
 .menu-hero img { display: block; width: 100%; height: auto; aspect-ratio: 1.42; object-fit: cover; border: 4px solid #fff7fa; border-radius: 17px; box-shadow: 0 7px 22px #83304423; }

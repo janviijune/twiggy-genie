@@ -1,0 +1,154 @@
+import re
+
+from backend.app.database import database_session
+from backend.app.food_rules import compatible
+from backend.app.restaurant_search import CITY_CENTERS, travel_minutes
+
+QUESTION = re.compile(
+    r"^(?:what|which|where|when|how|is|are|does|do|can i see|can you (?:tell|compare)|"
+    r"tell me about|compare|list|show me the menu|and (?:the |what about )?)\b", re.I,
+)
+
+
+def is_catalog_question(text: str) -> bool:
+    if re.search(r"\b(?:my cart|my order|track|cancel|checkout|preview|confirm)\b", text, re.I):
+        return False
+    if re.search(r"\b(?:recommend|suggest|what (?:should i|can i) (?:eat|order|get))\b", text, re.I):
+        return False
+    if re.match(r"(?:what(?:['’]s| is) (?:good|popular)|(?:how|what) about)\b", text, re.I):
+        return False
+    return bool(QUESTION.search(text))
+
+
+def catalog_terms(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
+
+
+def catalog_names(rows: list[dict], text: str, key: str) -> list[str]:
+    phrases = {catalog_terms(row[key].split(" (", 1)[0]): row[key].split(" (", 1)[0] for row in rows}
+    matches = []
+    for words in sorted(phrases, key=len, reverse=True):
+        match = re.search(rf"\b{re.escape(words)}\b", text)
+        if match:
+            matches.append((match.start(), phrases[words]))
+            text = text[:match.start()] + " " * len(words) + text[match.end():]
+    return [name for _, name in sorted(matches)]
+
+
+def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tuple[str, dict]:
+    question = catalog_terms(text)
+    explicit_city = next((city for city in CITY_CENTERS if re.search(rf"\b{city.casefold()}\b", question)), None)
+    across_cities = any(phrase in question for phrase in ("all cities", "across cities", "whole catalog"))
+    city = None if across_cities else explicit_city or topic.get("city") or profile["city"]
+    with database_session() as database:
+        restaurants = database.execute(
+            "SELECT id, name, city, cuisine, is_open, open_hours, rating, lat, lng FROM restaurants ORDER BY name"
+        ).fetchall()
+        if re.search(r"\b(?:cities|city|locations)\b", question) and re.search(r"\b(?:which|list|support|cover)\b", question):
+            cities = ", ".join(sorted({row["city"] for row in restaurants}))
+            return f"Twiggy’s catalog covers {cities}.", topic
+        if re.search(r"\bhow many (?:restaurants|dishes|menu items)\b", question):
+            places = [row for row in restaurants if not explicit_city or row["city"] == explicit_city]
+            scope = explicit_city or "the catalog"
+            count = database.execute(
+                "SELECT count(*) AS count FROM dishes WHERE restaurant_id = ANY(%s)",
+                ([row["id"] for row in places],),
+            ).fetchone()["count"]
+            return f"I can see {len(places):,} restaurants and {count:,} menu entries in {scope}.", topic
+
+        names = catalog_names(restaurants, question, "name")
+        identifier = re.search(r"\br\d{3}\b", question)
+        if not names and identifier:
+            names = [row["name"] for row in restaurants if row["id"].casefold() == identifier[0]]
+        if not names and re.search(r"\b(?:it|there|that place|that restaurant)\b", question):
+            names = topic.get("restaurants", [])
+        selected = [row for row in restaurants if row["name"] in names] if names else [
+            row for row in restaurants if city is None or row["city"] == city
+        ]
+        if names and re.search(r"\b(?:open|closed|hours|rating|address)\b", question):
+            facts = []
+            for row in selected:
+                status = "open" if row["is_open"] else "closed"
+                facts.append(f"{row['name']} in {row['city']} is marked {status}. Listed hours are {row['open_hours']}, with a {row['rating']}/5 rating.")
+            if "address" in question:
+                facts.append("The catalog lists coordinates but no street address for restaurants.")
+            return "\n".join(facts), {"restaurants": names, "city": selected[0]["city"]}
+        dishes = database.execute(
+            "SELECT id, restaurant_id, name, price, allergens, veg_type, jain_friendly, spice_level, prep_minutes, rating "
+            "FROM dishes WHERE restaurant_id = ANY(%s) ORDER BY price, id",
+            ([row["id"] for row in selected],),
+        ).fetchall()
+
+    if re.search(r"\b(?:calories|calorie|nutrition|nutritional|protein|ingredients|recipe|healthy|healthiest|what s in|what is in)\b", question):
+        return "The catalog shares dish names, prices, spice levels, diet tags and listed allergens. It doesn’t include nutrition, recipes or full ingredient lists.", topic
+    dish_names = catalog_names(dishes, question, "name")
+    dish_id = re.search(r"\bd\d{4}\b", question)
+    if not dish_names and hint:
+        dish_names = catalog_names(dishes, catalog_terms(hint), "name")
+    if not dish_names:
+        category = re.search(r"\b(dosa|biryani|noodles|upma|sambar|puri|manchurian|thali)\b", question)
+        if category:
+            dish_names = sorted({row["name"].split(" (", 1)[0] for row in dishes
+                                 if re.search(rf"\b{category[1]}\b", catalog_terms(row["name"]))})
+    if not dish_names and not dish_id and re.search(r"\b(?:it|they|that|those|and)\b", question):
+        dish_names = topic.get("dishes", [])
+
+    if not dish_names and not dish_id and not names:
+        open_places = [row for row in selected if row["is_open"]]
+        if re.search(r"\bcuisines?\b", question):
+            cuisines = ", ".join(sorted({row["cuisine"] for row in open_places}))
+            return f"Open restaurants in {city or 'the catalog'} cover {cuisines}.", {"city": city}
+        if re.search(r"\brestaurants\b", question):
+            samples = sorted(open_places, key=lambda row: -row["rating"])[:4]
+            examples = ", ".join(f"{row['name']} ({row['rating']}/5)" for row in samples)
+            return f"There are {len(open_places)} restaurants marked open in {city or 'the catalog'}. Top-rated examples: {examples}.", {"city": city}
+        return f"Which dish or restaurant in {city or 'the catalog'} should I look up?", {"city": city}
+
+    places = {row["id"]: row for row in selected}
+    if dish_names or dish_id:
+        matches = [row for row in dishes if row["name"].split(" (", 1)[0] in dish_names
+                   or dish_id and row["id"].casefold() == dish_id[0]]
+    else:
+        matches = dishes
+    if not names:
+        matches = [row for row in matches if places[row["restaurant_id"]]["is_open"]]
+    budget = re.search(r"\b(under|below|within|up to) (?:(?:rs|rupees) )?(\d+)", question)
+    if budget:
+        cap = int(budget[2]) - (budget[1] in {"under", "below"})
+        matches = [row for row in matches if row["price"] <= cap]
+    if not matches:
+        return f"I couldn’t find a matching menu entry in {city or 'the catalog'}. What dish or city should I check?", {"city": city}
+
+    facts = []
+    seen = set()
+    allergens_question = re.search(r"\b(?:allergy|allergies|allergens?|peanuts?|dairy|gluten|soy|shellfish|safe|nuts?|eggs?|contains?)\b", question)
+    diet_question = re.search(r"\b(?:veg|vegetarian|nonveg|non vegetarian|vegan|jain|eggetarian|diet)\b", question)
+    eta_question = re.search(r"\b(?:eta|fast|fastest|soon|long|delivery|minutes)\b", question)
+    if eta_question and city == profile["city"]:
+        matches.sort(key=lambda row: row["prep_minutes"] + travel_minutes(places[row["restaurant_id"]], profile))
+    for dish in matches:
+        name = dish["name"].split(" (", 1)[0]
+        if name in seen:
+            continue
+        seen.add(name)
+        restaurant = places[dish["restaurant_id"]]
+        fact = f"{dish['name']} at {restaurant['name']} ({restaurant['city']}): ₹{dish['price']:,}, spice {dish['spice_level']}/5"
+        if eta_question and restaurant["city"] == profile["city"] and restaurant["is_open"]:
+            fact += f", about {dish['prep_minutes'] + travel_minutes(restaurant, profile)} min delivery"
+        elif eta_question:
+            fact += f", {dish['prep_minutes']} min prep"
+        if not restaurant["is_open"]:
+            fact += ", restaurant marked closed"
+        if allergens_question:
+            fact += ". Listed allergen tags: " + (", ".join(dish["allergens"]) or "none listed")
+        if diet_question:
+            fact += f". Diet tag: {dish['veg_type']}. Jain-friendly: {'yes' if dish['jain_friendly'] else 'no'}"
+        fact += "."
+        if not compatible(dish, profile):
+            fact += " This entry doesn’t fit your saved preferences."
+        facts.append(fact)
+        if len(facts) == 4:
+            break
+    if allergens_question:
+        facts.append("Allergen tags can vary by restaurant. The catalog doesn’t include cross-contact information.")
+    return "Here’s what I found in the catalog:\n\n" + "\n\n".join(facts), {"dishes": dish_names, "restaurants": names, "city": city}

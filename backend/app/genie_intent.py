@@ -1,5 +1,5 @@
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from backend.app.food_rules import compatible
 
@@ -38,7 +38,9 @@ def read_number(value: str) -> int:
 
 
 def parse_intent(text: str, profile: dict) -> Intent:
-    text = " ".join(text.lower().split())
+    text = " ".join(text.lower().replace("’", "'").split())
+    text = re.sub(r"\b(?:foof|fodd|fod)\b", "food", text)
+    text = re.sub(r"\b(?:spciy|spcy|spicey)\b", "spicy", text)
     result = Intent()
     budget = re.search(r"(under|below|up to|within|max(?:imum)?|budget(?: of)?)\s*(?:₹\s*|rs\.?\s*)?(\d+)(?![\d\s]*min)", text)
     eta = re.search(r"\b(\d+)\s*(?:min(?:ute)?s?)\b", text)
@@ -50,7 +52,8 @@ def parse_intent(text: str, profile: dict) -> Intent:
     result.light = bool(re.search(r"\b(light|healthy)\b", text))
     generic_browse = re.fullmatch(
         r"(?:what do you (?:suggest|recommend)|what (?:can|should) i (?:eat|order|get)|"
-        r"any suggestions|what are your suggestions|give me (?:some )?(?:suggestions|options))[?.!]*",
+        r"any suggestions|what are your suggestions|give me (?:some )?(?:suggestions|options)|"
+        r"what(?:'s| is) (?:good|popular)|i(?: am|'m) hungry)(?: (?:today|tonight|right now))?[?.!]*",
         text,
     )
     result.browse = bool(generic_browse or re.match(
@@ -61,7 +64,7 @@ def parse_intent(text: str, profile: dict) -> Intent:
     result.less_spicy = "less spicy" in text or "milder" in text
     if re.search(r"\b(extra spicy|very spicy)\b", text):
         result.spice = 5
-    elif "spicy" in text and not result.less_spicy:
+    elif re.search(r"\b(spicy|something hot|with a kick)\b", text) and not result.less_spicy:
         result.spice = 3
     if re.search(r"\bjain\b", text):
         result.diet = "jain"
@@ -93,7 +96,10 @@ def parse_intent(text: str, profile: dict) -> Intent:
     if result.restaurant:
         return result
 
-    cleaned = text
+    cleaned = re.sub(
+        r"\b(?:i(?:'m| am) (?:craving|in the mood for)|feel like(?: eating)?|(?:i )?want to eat|"
+        r"(?:what|how) about|what(?:'s| is) good|with a kick|something hot|got any)\b", " ", text,
+    )
     if budget:
         cleaned = cleaned.replace(budget[0], " ", 1)
     if eta:
@@ -108,12 +114,32 @@ def parse_intent(text: str, profile: dict) -> Intent:
         r"jain|vegetarian|veg|eggetarian|light|healthy|extra|very|spicy|milder|less|"
         r"nice|dinner|lunch|food|meal|dessert|sweet|show|find|suggest|recommend|browse|"
         r"swap|replace|paneer for something|with|and|to|now|can|could|you|some|option|options|"
-        r"suggestions|dishes|restaurants|good|tasty|eat)\b", " ", cleaned
+        r"suggestions|recommendations|dishes|restaurants|good|tasty|eat)\b", " ", cleaned
     )
     cleaned = re.sub(r"[^a-z\s]", " ", cleaned)
     result.query = " ".join(word.removesuffix("s") if word in {"biryanis", "dosas", "samosas"}
                             else word for word in cleaned.split() if word not in NUMBERS)
+    # A broad craving invites suggestions. Explicit ordering requests still build a preview.
+    casual = re.search(r"\b(?:want to eat|craving|in the mood for|feel like|what about|how about)\b", text)
+    explicit_order = re.search(r"\b(?:order|add|get me)\b", text)
+    if not explicit_order and (casual or (result.spice and not result.query)):
+        result.browse = True
     return result
+
+
+def refine_suggestions(text: str, previous: Intent, cards: list[dict], cart_total: int) -> Intent | None:
+    text = text.casefold().strip(" .?!")
+    if re.fullmatch(r"(?:show me |any |something )?(?:cheaper|more affordable)(?: options| ones)?", text):
+        return replace(previous, total=cart_total + min(card["price"] for card in cards) * previous.quantity - 1)
+    if re.fullmatch(r"(?:show me |any |something )?(?:faster|quicker)(?: options| ones)?", text):
+        return replace(previous, eta=max(0, min(card["eta_minutes"] for card in cards) - 1))
+    budget = re.fullmatch(r"(?:(?:how about|what about|try) )?under\s*(?:₹\s*|rs\.?\s*)?(\d+)", text)
+    if budget:
+        return replace(previous, total=max(0, int(budget[1]) - 1))
+    speed = re.fullmatch(r"(?:(?:how about|what about|try) )?(?:under|within)\s+(\d+)\s*(?:min(?:ute)?s?)", text)
+    if speed:
+        return replace(previous, eta=int(speed[1]))
+    return None
 
 
 def item_matches(dish: dict, intent: Intent, profile: dict) -> bool:
