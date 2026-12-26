@@ -136,6 +136,14 @@ def choices_from(search: dict, intent, profile: dict, cart: dict) -> list[tuple[
     return sorted(choices, key=lambda pair: (pair[0]["price"], -pair[0]["rating"], pair[0]["eta_minutes"]))
 
 
+def suggestion_card(dish: dict, restaurant: dict) -> Suggestion:
+    return Suggestion(
+        dish_id=dish["id"], name=dish["name"],
+        restaurant_id=restaurant["id"], restaurant_name=restaurant["name"],
+        cuisine=restaurant["cuisine"], price=dish["price"], eta_minutes=dish["eta_minutes"],
+    )
+
+
 def suggestion_cards(choices: list[tuple[dict, dict]]) -> list[Suggestion]:
     cards = []
     names = set()
@@ -146,11 +154,7 @@ def suggestion_cards(choices: list[tuple[dict, dict]]) -> list[Suggestion]:
             cuisine = restaurant["cuisine"]
             if name in names or (prefer_variety and cuisine in cuisines):
                 continue
-            cards.append(Suggestion(
-                dish_id=dish["id"], name=dish["name"],
-                restaurant_id=restaurant["id"], restaurant_name=restaurant["name"],
-                cuisine=cuisine, price=dish["price"], eta_minutes=dish["eta_minutes"],
-            ))
+            cards.append(suggestion_card(dish, restaurant))
             names.add(name)
             cuisines.add(cuisine)
             if len(cards) == 3:
@@ -266,6 +270,8 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         if not await cart_matches_request(cart, intent, profile, call):
             return "An item already in your cart conflicts with this request. Would you like to remove it?"
         await call("add_to_cart", {"dish_id": selected["dish_id"], "quantity": intent.quantity})
+        emit("dish_added", {"item": suggestion_card(dish, menu["restaurant"]).model_dump(),
+                            "quantity": intent.quantity})
         state["last_request"] = request_text
         state["limit"] = intent.total
         state.pop("suggestions", None)
@@ -326,6 +332,8 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             "dish_id": milder["id"], "quantity": old["quantity"],
             "replace": True, "remove_dish_id": old["dish_id"],
         })
+        emit("dish_added", {"item": suggestion_card(milder, old_menu["restaurant"]).model_dump(),
+                            "quantity": old["quantity"]})
         return await preview()
 
     has_target = any((intent.browse, intent.query, intent.restaurant, intent.cuisine, intent.dessert, intent.light,
@@ -393,6 +401,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
 
     dish, restaurant = choices[0]
     await call("add_to_cart", {"dish_id": dish["id"], "quantity": intent.quantity})
+    emit("dish_added", {"item": suggestion_card(dish, restaurant).model_dump(), "quantity": intent.quantity})
     emit("partial", {"text": f"I added {intent.quantity} × {dish['name']}. Preparing your preview…"})
     state["last_request"] = text
     state["limit"] = intent.total

@@ -6,7 +6,7 @@ Order from a simulated food catalog through Genie chat or an MCP-capable client.
 
 Choose **Try a demo** for a temporary vegetarian Bengaluru profile. The demo mints a fresh bearer, so each visitor gets a separate cart. To test email login, choose **Create an account**, enter your own test credentials, sign out from **Profile**, and sign back in. The app does not ship shared passwords.
 
-The chat opens with **Suggested for you**, a selection of catalog dishes that fit your city, diet, allergens, and remaining budget. You can also type “suggest something” and tap a dish to add it and review a preview. Food photos are illustrative.
+The chat opens with **Suggested for you**, a selection of catalog dishes that fit your city, diet, allergens, and remaining budget. Type “suggest something” to get photo cards in the chat. Tap a card to add that dish, or request a dish by name to see it in an illustrated cart update before checkout. Food photos are illustrative.
 
 Try “order a dosa,” then “make it two,” and confirm the updated preview. The tracker runs through five simulated delivery stages.
 

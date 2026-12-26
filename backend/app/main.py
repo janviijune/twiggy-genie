@@ -62,4 +62,5 @@ def home() -> FileResponse:
 
 
 mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("font/woff2", ".woff2")
 app.mount("/assets", StaticFiles(directory=frontend / "assets", check_dir=False))

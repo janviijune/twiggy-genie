@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUpRight, ChefHat, ShieldCheck, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, ChefHat, ShieldCheck, X } from "lucide-react";
 import { api } from "./api";
 import { welcomePhoto } from "./FoodSuggestions";
 
@@ -63,13 +63,13 @@ export function Auth({ onToken }) {
   return <main className="welcome">
     <section className="welcome-visual">
       <Brand />
-      <div className="welcome-photo">
-        <img src={welcomePhoto} alt="Golden dosa with chutney and sambar" width="880" height="660" />
-      </div>
-      <div className="welcome-copy"><div className="welcome-spark"><Sparkles size={36} /></div>
-        <h1>Good food.<br />Just ask.</h1>
+      <div className="welcome-copy">
+        <h1>Good food.<br /><em>Just ask.</em></h1>
         <p>Find dishes for your diet, cravings, and budget, then review your cart before ordering.</p>
         <div className="welcome-safe"><ShieldCheck size={18} /> Your diet and allergens guide every order.</div>
+      </div>
+      <div className="welcome-photo">
+        <img src={welcomePhoto} alt="Golden dosa with chutney and sambar" width="880" height="660" fetchPriority="high" />
       </div>
     </section>
     <section className="login-panel">

@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AnimatePresence, motion, MotionConfig } from "motion/react";
 import {
-  ArrowUp, Check, ChevronDown, Clock3, Flame, Leaf, Minus, Plus, Settings2,
+  ArrowUp, Check, ChevronDown, Clock3, Flame, Leaf, MapPin, Minus, Plus, Settings2,
   ShoppingBag, Sparkles, Soup, Truck, Utensils, Wallet,
 } from "lucide-react";
 import { Auth, Brand, ProfileDialog, diets, label } from "./Account";
-import { FoodSuggestions } from "./FoodSuggestions";
+import { AddedDish, FoodSuggestions, welcomePhoto } from "./FoodSuggestions";
 import { api, stream } from "./api";
 import "./style.css";
 
@@ -176,6 +176,7 @@ function App() {
           if (event === "partial") setPartial(data.text);
           if (event === "message") { setPartial(""); addEntry("genie", data); }
           if (event === "suggestions") addEntry("suggestions", data);
+          if (event === "dish_added") addEntry("dish-added", data);
           if (event === "error") setError(data.message);
           if (event === "done" && data.mode !== "guided") setMode(data.mode);
           if (event === "tool") {
@@ -229,7 +230,7 @@ function App() {
 
   return <div className="app-shell">
     <header className="topbar"><Brand /><div className="top-actions">
-      <span className="city">{profile.city}</span>
+      <span className="city"><MapPin size={15} />{profile.city}</span>
       <button className="profile-button" aria-label="Profile" onClick={() => setProfileOpen(true)}><Settings2 size={17} /><span>Profile</span></button>
     </div></header>
     <div className="workspace">
@@ -237,10 +238,17 @@ function App() {
         <div className="chat-heading"><span className="genie-icon"><Sparkles size={20} /></span><div><h1>Genie</h1><p>{mode === "gemini" ? "Gemini ordering" : "Guided ordering"}</p></div></div>
         <div className="messages" role="log" aria-live="polite">
           {entries.length === 0 && <div className="starter">
-            <span className="starter-icon"><Soup size={37} strokeWidth={1.6} /></span>
-            <h2>What are you craving?</h2>
-            <p>Tell Genie what sounds good, or start with one of these.</p>
-            <div className="prompt-chips">{chips.map(([Icon, title, prompt]) => <button key={title} disabled={busy} onClick={() => sendText(prompt)}><Icon size={17} />{title}</button>)}</div>
+            <div className="starter-hero">
+              <div className="starter-copy">
+                <h2>What are you <em>craving?</em></h2>
+                <p>Tell Genie what sounds good.</p>
+              </div>
+              <div className="starter-visual" aria-hidden="true">
+                <img src={welcomePhoto} alt="" width="240" height="150" />
+                <Sparkles size={22} strokeWidth={1.6} />
+              </div>
+              <div className="prompt-chips">{chips.map(([Icon, title, prompt]) => <button key={title} disabled={busy} onClick={() => sendText(prompt)}><Icon size={17} />{title}</button>)}</div>
+            </div>
             <section className="starter-suggestions" aria-labelledby="starter-suggestions-title">
               <div className="suggestion-heading">
                 <h3 id="starter-suggestions-title">Suggested for you</h3>
@@ -254,9 +262,10 @@ function App() {
             </section>
           </div>}
           {entries.map((entry) => <motion.div key={entry.id} className={`entry ${entry.role}`} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
-            {entry.role === "tool" ? <ToolCard tool={entry} /> : entry.role === "suggestions"
-              ? <FoodSuggestions items={entry.items} busy={busy} onSelect={pickSuggestion} />
-              : <p>{entry.text}</p>}
+            {entry.role === "tool" && <ToolCard tool={entry} />}
+            {entry.role === "suggestions" && <FoodSuggestions heading="Genie’s picks" items={entry.items} busy={busy} onSelect={pickSuggestion} />}
+            {entry.role === "dish-added" && <AddedDish item={entry.item} quantity={entry.quantity} />}
+            {(entry.role === "user" || entry.role === "genie") && <p>{entry.text}</p>}
           </motion.div>)}
           <AnimatePresence>
             {preview && <motion.section className="preview" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>

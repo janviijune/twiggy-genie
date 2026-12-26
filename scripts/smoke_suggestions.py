@@ -35,6 +35,7 @@ async def check(origin):
             "action": "select_starter", "dish_id": choice["dish_id"],
         })
         assert last_event(trace, "preview")["cart"]["items"][0]["dish_id"] == choice["dish_id"]
+        assert last_event(trace, "dish_added")["item"] == choice
         assert last_event(trace, "order") is None
 
         token = await mint()
@@ -46,8 +47,14 @@ async def check(origin):
             "action": "select_suggestion", "dish_id": choice["dish_id"],
         })
         assert last_event(trace, "preview")["cart"]["items"][0]["dish_id"] == choice["dish_id"]
+        assert last_event(trace, "dish_added")["item"] == choice
         assert last_event(trace, "order") is None
-    print("Starter cards, dietary filtering, chat recommendations, and exact-dish preview passed.")
+        token = await mint()
+        trace = await events(client, "/api/genie/chat", token, {"text": "order a dosa"})
+        added = last_event(trace, "dish_added")["item"]
+        assert "dosa" in added["name"].casefold()
+        assert added["dish_id"] == last_event(trace, "preview")["cart"]["items"][0]["dish_id"]
+    print("Starter cards, chat options, and photo metadata for exact-dish previews passed.")
 
 
 if __name__ == "__main__":
