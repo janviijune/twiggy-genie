@@ -1,3 +1,4 @@
+import mimetypes
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -60,4 +61,5 @@ def home() -> FileResponse:
     return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
 
+mimetypes.add_type("image/webp", ".webp")
 app.mount("/assets", StaticFiles(directory=frontend / "assets", check_dir=False))
