@@ -9,7 +9,7 @@ from argon2.exceptions import VerifyMismatchError
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, SecretStr, StringConstraints
-from pydantic import field_serializer, field_validator
+from pydantic import field_serializer, field_validator, model_validator
 
 from backend.app.database import Database, get_database
 
@@ -46,6 +46,14 @@ class EvalProfile(BaseModel):
 
 class ProfileUpdate(EvalProfile):
     address: Address
+    delivery_lat: float | None = Field(default=None, ge=-90, le=90)
+    delivery_lng: float | None = Field(default=None, ge=-180, le=180)
+
+    @model_validator(mode="after")
+    def validate_coordinates(self):
+        if (self.delivery_lat is None) != (self.delivery_lng is None):
+            raise ValueError("Provide both delivery coordinates or neither.")
+        return self
 
 
 class Signup(ProfileUpdate):
@@ -62,6 +70,8 @@ class Login(BaseModel):
 
 class Profile(EvalProfile):
     address: str | None
+    delivery_lat: float | None = None
+    delivery_lng: float | None = None
 
 
 class Token(BaseModel):
@@ -85,14 +95,16 @@ def new_session(database: Database, user_id: UUID, *, days: int) -> Token:
 def create_user(
     database: Database, profile: EvalProfile, email: str | None = None,
     password_hash: str | None = None, address: str | None = None,
+    delivery_lat: float | None = None, delivery_lng: float | None = None,
 ) -> UUID:
     user_id = uuid4()
     user = database.execute(
-        """INSERT INTO users (id, email, password_hash, address, city, diet, allergens, budget)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+        """INSERT INTO users (id, email, password_hash, address, city, diet, allergens, budget,
+                              delivery_lat, delivery_lng)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
            ON CONFLICT (email) DO NOTHING RETURNING id""",
         (user_id, email, password_hash, address, profile.city, profile.diet,
-         profile.allergens, profile.budget),
+         profile.allergens, profile.budget, delivery_lat, delivery_lng),
     ).fetchone()
     if user is None:
         raise HTTPException(409, "An account with that email already exists.")
@@ -128,7 +140,10 @@ CurrentUser = Annotated[UUID, Depends(authenticated_user)]
 @router.post("/auth/signup", response_model=Token, status_code=201)
 def signup(body: Signup, database: Connection) -> Token:
     password_hash = hasher.hash(body.password.get_secret_value())
-    user_id = create_user(database, body, body.email.lower(), password_hash, body.address)
+    user_id = create_user(
+        database, body, body.email.lower(), password_hash, body.address,
+        body.delivery_lat, body.delivery_lng,
+    )
     return new_session(database, user_id, days=7)
 
 
@@ -152,18 +167,30 @@ def eval_token(body: EvalProfile, database: Connection) -> Token:
     return new_session(database, create_user(database, body), days=1)
 
 
-@router.get("/profile", response_model=Profile)
+def profile_response(row: dict) -> dict:
+    if row["delivery_lat"] is None:
+        del row["delivery_lat"]
+        del row["delivery_lng"]
+    return row
+
+
+@router.get("/profile", response_model=Profile, response_model_exclude_unset=True)
 def read_profile(database: Connection, user_id: CurrentUser) -> dict:
-    return database.execute(
-        "SELECT address, city, diet, allergens, budget FROM users WHERE id = %s",
+    row = database.execute(
+        """SELECT address, city, diet, allergens, budget, delivery_lat, delivery_lng
+           FROM users WHERE id = %s""",
         (user_id,),
     ).fetchone()
+    return profile_response(row)
 
 
-@router.put("/profile", response_model=Profile)
+@router.put("/profile", response_model=Profile, response_model_exclude_unset=True)
 def update_profile(body: ProfileUpdate, database: Connection, user_id: CurrentUser) -> dict:
-    return database.execute(
-        """UPDATE users SET address = %s, city = %s, diet = %s, allergens = %s, budget = %s
-           WHERE id = %s RETURNING address, city, diet, allergens, budget""",
-        (body.address, body.city, body.diet, body.allergens, body.budget, user_id),
+    row = database.execute(
+        """UPDATE users SET address = %s, city = %s, diet = %s, allergens = %s, budget = %s,
+                            delivery_lat = %s, delivery_lng = %s, cart_version = cart_version + 1
+           WHERE id = %s RETURNING address, city, diet, allergens, budget, delivery_lat, delivery_lng""",
+        (body.address, body.city, body.diet, body.allergens, body.budget,
+         body.delivery_lat, body.delivery_lng, user_id),
     ).fetchone()
+    return profile_response(row)
