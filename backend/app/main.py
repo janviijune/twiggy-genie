@@ -12,6 +12,7 @@ from starlette.routing import Route
 from backend.app.auth import router as auth_router
 from backend.app.catalog import initialize_database
 from backend.app.commerce import router as commerce_router
+from backend.app.genie import router as genie_router
 from backend.app.mcp_server import MCP_PATH, mcp, mcp_http
 
 
@@ -27,6 +28,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
 app.include_router(auth_router)
 app.include_router(commerce_router)
+app.include_router(genie_router)
 app.router.routes.append(Route(MCP_PATH, endpoint=mcp_http))
 frontend = Path(__file__).resolve().parents[2] / "frontend" / "dist"
 

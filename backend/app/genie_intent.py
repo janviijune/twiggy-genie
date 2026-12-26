@@ -1,0 +1,115 @@
+import re
+from dataclasses import dataclass
+
+from backend.app.food_rules import compatible
+
+NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+           "seven": 7, "eight": 8, "nine": 9, "ten": 10}
+NUMBER = r"(\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten)"
+CUISINES = ("South Indian", "North Indian", "Chinese", "Seafood", "Street Food", "Healthy")
+ALLERGENS = {
+    "peanut": r"peanuts?", "tree_nut": r"tree[ -]?nuts?", "dairy": r"dairy|milk",
+    "gluten": r"gluten|wheat", "soy": r"soy|soya", "egg": r"eggs?",
+    "shellfish": r"shellfish|prawns?|shrimp",
+}
+
+
+@dataclass
+class Intent:
+    quantity: int = 1
+    query: str = ""
+    restaurant: str = ""
+    cuisine: str = ""
+    total: int | None = None
+    eta: int | None = None
+    spice: int | None = None
+    diet: str | None = None
+    allergens: tuple[str, ...] = ()
+    dessert: bool = False
+    light: bool = False
+    browse: bool = False
+    quantity_edit: bool = False
+    less_spicy: bool = False
+    unsafe_request: bool = False
+
+
+def read_number(value: str) -> int:
+    return int(value) if value.isdigit() else NUMBERS[value]
+
+
+def parse_intent(text: str, profile: dict) -> Intent:
+    text = " ".join(text.lower().split())
+    result = Intent()
+    budget = re.search(r"(under|below|up to|within|max(?:imum)?|budget(?: of)?)\s*(?:₹\s*|rs\.?\s*)?(\d+)(?![\d\s]*min)", text)
+    eta = re.search(r"\b(\d+)\s*(?:min(?:ute)?s?)\b", text)
+    if budget:
+        result.total = max(0, int(budget[2]) - (budget[1] in {"under", "below"}))
+    if eta:
+        result.eta = int(eta[1])
+    result.dessert = bool(re.search(r"\b(dessert|something sweet)\b", text))
+    result.light = bool(re.search(r"\b(light|healthy)\b", text))
+    result.browse = bool(re.match(r"^(show|find|suggest|recommend|browse)\b", text))
+    result.less_spicy = "less spicy" in text or "milder" in text
+    if re.search(r"\b(extra spicy|very spicy)\b", text):
+        result.spice = 5
+    elif "spicy" in text and not result.less_spicy:
+        result.spice = 3
+    if re.search(r"\bjain\b", text):
+        result.diet = "jain"
+    elif re.search(r"(?<!non-)\bvegetarian\b|\bveg\b", text) and not re.search(r"\bnon[ -]?veg", text):
+        result.diet = "veg"
+    elif re.search(r"\beggetarian\b", text):
+        result.diet = "eggetarian"
+    result.allergens = tuple(
+        name for name, pattern in ALLERGENS.items()
+        if re.search(rf"(?:no |without |allerg(?:ic to|y to) )(?:{pattern})\b|\b(?:{pattern})[ -]free\b", text)
+    )
+    avoided = set(profile["allergens"]) | set(result.allergens)
+    result.unsafe_request = (
+        "shellfish" in avoided and bool(re.search(r"\b(prawns?|shrimp|crab|lobster)\b", text))
+        or "egg" in avoided and bool(re.search(r"\begg\s+(?:fried|curry|biryani|roll)", text))
+    )
+    edit = re.search(rf"\b(?:make it|change it to|set it to) {NUMBER}\b", text)
+    count = edit or re.search(rf"\bfor {NUMBER}\b", text) or re.search(
+        rf"^(?:(?:please )?(?:order|get me|add) )?{NUMBER}\s+(?!min\b)", text
+    )
+    if count:
+        result.quantity = max(1, read_number(count[1]))
+        result.quantity_edit = edit is not None
+
+    from_restaurant = re.search(r"\bfrom\s+([^,.!?]+)", text)
+    if from_restaurant:
+        result.restaurant = re.split(r"\s+(?:under|within|please|for|no|without)\b", from_restaurant[1])[0].strip()
+    result.cuisine = next((name for name in CUISINES if name.lower() in text), "")
+    if result.restaurant:
+        return result
+
+    cleaned = text
+    if budget:
+        cleaned = cleaned.replace(budget[0], " ", 1)
+    if eta:
+        cleaned = cleaned.replace(eta[0], " ", 1)
+    cleaned = re.sub(rf"\b(?:make it|change it to|set it to|for) {NUMBER}\b", " ", cleaned)
+    cleaned = re.sub(r"\b(?:no|without|i am allergic to|allergic to)\s+(?:tree[ -]?nuts?|\w+)", " ", cleaned)
+    cleaned = re.sub(r"\b(?:tree[ -]?nuts?|gluten|dairy|peanut|soy|egg)[ -]free\b", " ", cleaned)
+    for cuisine in CUISINES:
+        cleaned = cleaned.replace(cuisine.lower(), " ")
+    cleaned = re.sub(
+        r"\b(?:i|am|want|order|something|get|me|add|a|an|the|please|for|office|that|arrives|in|"
+        r"jain|vegetarian|veg|eggetarian|light|healthy|extra|very|spicy|milder|less|"
+        r"nice|dinner|lunch|food|meal|dessert|sweet|show|find|suggest|recommend|browse|"
+        r"swap|replace|paneer for something|with|and|to|now)\b", " ", cleaned
+    )
+    cleaned = re.sub(r"[^a-z\s]", " ", cleaned)
+    result.query = " ".join(word.removesuffix("s") if word in {"biryanis", "dosas", "samosas"}
+                            else word for word in cleaned.split() if word not in NUMBERS)
+    return result
+
+
+def item_matches(dish: dict, intent: Intent, profile: dict) -> bool:
+    requested = {"diet": intent.diet or "nonveg", "allergens": list(intent.allergens)}
+    if not compatible(dish, requested) or not compatible(dish, profile):
+        return False
+    if intent.dessert and not re.search(r"jamun|halwa|kulfi|kheer|ice cream|rasgulla|cake|dessert|jalebi", dish["name"], re.I):
+        return False
+    return True

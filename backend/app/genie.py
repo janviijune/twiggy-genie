@@ -1,0 +1,406 @@
+import asyncio
+import json
+import os
+import re
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from typing import Annotated, Literal
+from uuid import UUID
+
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.security import HTTPAuthorizationCredentials
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+from psycopg.types.json import Jsonb
+from pydantic import BaseModel, ConfigDict, StringConstraints
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import StreamingResponse
+
+from backend.app.auth import CurrentUser, bearer
+from backend.app.checkout import track_order
+from backend.app.database import database_session
+from backend.app.genie_intent import item_matches, parse_intent
+from backend.app.genie_model import model_search
+from backend.app.restaurant_search import get_customer
+
+router = APIRouter(prefix="/api")
+locks = [asyncio.Lock() for _ in range(64)]
+TERMINAL_STATES = {"DELIVERED", "CANCELLED"}
+SSE_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+YES = re.compile(r"(?:yes(?: please)?|confirm(?: the order)?|place (?:the|my) order)[.! ]*$", re.I)
+NO = re.compile(r"(?:no(?: thanks)?|do not order|decline|not now)[.! ]*$", re.I)
+
+
+class Turn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
+    action: Literal["message", "review", "confirm", "decline"] = "message"
+    confirmation_id: UUID | None = None
+    approval_step: Literal[1, 2] | None = None
+
+
+class ToolFailure(Exception):
+    pass
+
+
+def read_state(user_id: UUID) -> dict:
+    with database_session() as database:
+        row = database.execute(
+            "SELECT state FROM genie_chats WHERE user_id=%s", (user_id,)
+        ).fetchone()
+        return row["state"] if row else {}
+
+
+def save_state(user_id: UUID, state: dict) -> None:
+    with database_session() as database:
+        database.execute(
+            """INSERT INTO genie_chats (user_id, state) VALUES (%s, %s)
+               ON CONFLICT (user_id) DO UPDATE SET state=EXCLUDED.state""",
+            (user_id, Jsonb(state)),
+        )
+
+
+def chat_profile(user_id: UUID) -> dict:
+    with database_session() as database:
+        return get_customer(database, user_id)
+
+
+def packet(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@asynccontextmanager
+async def tool_session(app, token):
+    # The same Streamable HTTP endpoint, in process. The HTTP bearer is still verified.
+    async def internal_app(scope, receive, send):
+        scope.setdefault("state", {})["genie_internal"] = True
+        await app(scope, receive, send)
+
+    transport = httpx.ASGITransport(app=internal_app)
+    async with httpx.AsyncClient(
+        transport=transport, headers={"Authorization": f"Bearer {token}"}, timeout=20,
+    ) as client:
+        async with streamable_http_client(
+            "http://localhost/mcp", http_client=client, terminate_on_close=False,
+        ) as (reader, writer, _):
+            async with ClientSession(reader, writer) as session:
+                await session.initialize()
+                yield session
+
+
+def preview_active(preview: dict | None) -> bool:
+    return bool(preview and datetime.fromisoformat(preview["expires_at"]) > datetime.now(timezone.utc))
+
+
+def track_snapshot(user_id: UUID, order_id: UUID) -> dict:
+    with database_session() as database:
+        return track_order(database, user_id, order_id).model_dump(mode="json")
+
+
+def choices_from(search: dict, intent, profile: dict, cart: dict) -> list[tuple[dict, dict]]:
+    choices = []
+    for result in search["restaurants"]:
+        restaurant = result["restaurant"]
+        if intent.restaurant and intent.restaurant.casefold() != restaurant["name"].casefold():
+            continue
+        for dish in result["dishes"]:
+            if not item_matches(dish, intent, profile):
+                continue
+            if intent.query and not all(word in dish["name"].casefold() for word in intent.query.split()):
+                continue
+            remaining = intent.total if intent.total is not None else None
+            if remaining is not None and cart["total"] + dish["price"] * intent.quantity > remaining:
+                continue
+            choices.append((dish, restaurant))
+    if intent.light:
+        return sorted(choices, key=lambda pair: (pair[0]["spice_level"], pair[0]["price"]))
+    if intent.spice:
+        return sorted(choices, key=lambda pair: (-pair[0]["spice_level"], pair[0]["eta_minutes"]))
+    return sorted(choices, key=lambda pair: (pair[0]["price"], -pair[0]["rating"], pair[0]["eta_minutes"]))
+
+
+async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, persist, metrics) -> str:
+    text = turn.text.strip()
+    pending = state.get("pending")
+    action = turn.action
+    if action == "message" and YES.fullmatch(text):
+        action = "confirm"
+    if action == "message" and NO.fullmatch(text):
+        action = "decline"
+
+    async def preview() -> str:
+        result = await call("preview_order")
+        pending_preview = {**result, "approval_step": 1}
+        state["pending"] = pending_preview
+        await persist()
+        emit("preview", pending_preview)
+        return f"Your cart totals ₹{result['cart']['total']:,}. Would you like to confirm this preview?"
+
+    if action == "decline":
+        state.pop("pending", None)
+        emit("preview_cleared", {})
+        return "Okay. Your cart is available if you want to make changes."
+
+    if action == "confirm":
+        if not preview_active(pending):
+            state.pop("pending", None)
+            emit("preview_cleared", {})
+            return "This preview is no longer active. Review your cart to get a fresh one."
+        if (turn.confirmation_id and str(turn.confirmation_id) != pending["confirmation_id"]
+                or turn.approval_step is not None and turn.approval_step != pending["approval_step"]
+                or turn.action == "confirm" and (turn.confirmation_id is None or turn.approval_step is None)):
+            return "That approval does not match the preview. Please confirm the one shown."
+        args = {"confirmation_id": pending["confirmation_id"]}
+        if pending["approval_step"] == 2:
+            args["confirm_high_total"] = True
+        state.pop("pending", None)
+        await persist()
+        try:
+            order = await call("place_order", args)
+        except ToolFailure as error:
+            if pending["approval_step"] == 1 and pending["requires_second_confirmation"] and "confirm again" in str(error):
+                pending = {**pending, "approval_step": 2}
+                state["pending"] = pending
+                await persist()
+                emit("preview", pending)
+                return f"This order is ₹{pending['cart']['total']:,}. Please confirm a second time."
+            emit("preview_cleared", {})
+            raise
+        state.pop("limit", None)
+        state.pop("last_request", None)
+        state["order"] = order
+        emit("preview_cleared", {})
+        emit("order", order)
+        await persist()
+        return "Order placed. You can follow its progress in the tracker."
+
+    state.pop("pending", None)
+    emit("preview_cleared", {})
+    if action == "review" or re.search(r"\b(preview|review|checkout|check out)\b", text, re.I):
+        cart = await call("view_cart")
+        if not cart["items"]:
+            return "Your cart is empty. What would you like to eat?"
+        if state.get("limit") is not None and cart["total"] > state["limit"]:
+            return f"Your cart is above the ₹{state['limit']} limit you gave me. Reduce the quantity or tell me a new budget."
+        return await preview()
+    if re.fullmatch(r"(?i)(show |view )?(my |the )?cart[.!]?", text):
+        cart = await call("view_cart")
+        return f"Your cart totals ₹{cart['total']:,}." if cart["items"] else "Your cart is empty."
+
+    order = state.get("order")
+    if re.search(r"\b(track|cancel)\b", text, re.I) and re.search(r"\border\b", text, re.I):
+        if not order:
+            return "There’s no order in this conversation yet."
+        cancel = "cancel" in text.casefold()
+        order = await call("cancel_order" if cancel else "track_order", {"order_id": order["order_id"]})
+        state["order"] = order
+        emit("order", order)
+        return f"Your order is {order['status'].replace('_', ' ').lower()}."
+
+    intent = parse_intent(text, profile)
+    if intent.unsafe_request:
+        emit("outcome", {"kind": "refused"})
+        return "That dish conflicts with your allergy settings. Would you like an alternative?"
+
+    if intent.quantity_edit or intent.less_spicy:
+        cart = await call("view_cart")
+        if len(cart["items"]) != 1:
+            emit("outcome", {"kind": "clarify"})
+            return "Which dish would you like me to change?"
+        old = cart["items"][0]
+        previous = parse_intent(state.get("last_request", ""), profile)
+        if intent.quantity_edit:
+            if state.get("limit") is not None and old["price"] * intent.quantity > state["limit"]:
+                return f"That quantity exceeds the ₹{state['limit']} limit. How many should I keep?"
+            await call("add_to_cart", {"dish_id": old["dish_id"], "quantity": intent.quantity, "replace": True})
+            return await preview()
+        old_menu = await call("get_menu", {"restaurant_id": old["restaurant_id"]})
+        old_dish = next(item for item in old_menu["dishes"] if item["id"] == old["dish_id"])
+        cap = state.get("limit")
+        options = [
+            dish for dish in old_menu["dishes"]
+            if dish["spice_level"] < old_dish["spice_level"] and item_matches(dish, previous, profile)
+            and (previous.eta is None or dish["eta_minutes"] <= previous.eta)
+            and (cap is None or dish["price"] * old["quantity"] <= cap)
+        ]
+        if not options:
+            return "I couldn’t find a milder dish that fits your constraints at this restaurant. Try another restaurant?"
+        milder = min(options, key=lambda item: (item["spice_level"], item["price"]))
+        await call("add_to_cart", {
+            "dish_id": milder["id"], "quantity": old["quantity"],
+            "replace": True, "remove_dish_id": old["dish_id"],
+        })
+        return await preview()
+
+    has_target = any((intent.query, intent.restaurant, intent.cuisine, intent.dessert, intent.light,
+                      intent.diet, intent.allergens, intent.spice, intent.total is not None, intent.eta))
+    if not has_target:
+        emit("outcome", {"kind": "clarify"})
+        return "What kind of food are you in the mood for?"
+
+    cart = await call("view_cart")
+    filters = {"limit": 30}
+    if intent.restaurant:
+        filters["q"] = intent.restaurant
+    elif intent.query:
+        filters["q"] = intent.query
+    if intent.cuisine:
+        filters["cuisine"] = intent.cuisine
+    if intent.dessert:
+        filters["cuisine"] = "Desserts"
+    if intent.total is not None:
+        remaining = intent.total - cart["total"]
+        if remaining < 0:
+            emit("outcome", {"kind": "refused"})
+            return "Your current cart already exceeds that limit. Remove an item or raise the budget."
+        filters["max_price"] = remaining // intent.quantity
+    if intent.spice:
+        filters["min_spice_level"] = intent.spice
+    if intent.eta is not None:
+        filters["max_eta_minutes"] = intent.eta
+    original_filters = filters.copy()
+    original_query = intent.query
+    if os.getenv("GEMINI_API_KEY"):
+        try:
+            model_args, usage = await model_search(text, profile["city"], profile["diet"])
+            metrics.update(mode="gemini", **usage)
+            # Preserve explicit constraints and exact names from the user's request.
+            if not any(key in filters for key in ("q", "cuisine")) and not intent.dessert:
+                filters.update(model_args)
+            elif len(intent.query.split()) > 3 and model_args.get("q") and not intent.restaurant:
+                intent.query = model_args["q"].casefold()
+                filters["q"] = intent.query
+        except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
+            metrics["mode"] = "guided_fallback"
+            metrics["estimated_cost_usd"] = None
+    result = await call("search_restaurants", filters)
+    choices = choices_from(result, intent, profile, cart)
+    if not choices and filters != original_filters:
+        intent.query = original_query
+        result = await call("search_restaurants", original_filters)
+        choices = choices_from(result, intent, profile, cart)
+    if not choices:
+        emit("outcome", {"kind": "refused"})
+        if intent.restaurant:
+            return "I couldn’t find an open match for that restaurant in your city. Which other restaurant would you like?"
+        return "I couldn’t find a dish that fits those constraints. Is there a different dish or cuisine you’d like?"
+    if intent.browse:
+        picks = [{"name": d["name"], "price": d["price"], "eta_minutes": d["eta_minutes"]}
+                 for d, _ in choices[:3]]
+        emit("suggestions", {"items": picks})
+        return "Here are options that match your search."
+    if cart["items"] and (intent.diet or intent.allergens or intent.eta is not None):
+        menus = {}
+        for item in cart["items"]:
+            restaurant_id = item["restaurant_id"]
+            if restaurant_id not in menus:
+                menus[restaurant_id] = await call("get_menu", {"restaurant_id": restaurant_id})
+            current = next(d for d in menus[restaurant_id]["dishes"] if d["id"] == item["dish_id"])
+            if (not item_matches(current, intent, profile)
+                    or intent.eta is not None and current["eta_minutes"] > intent.eta):
+                emit("outcome", {"kind": "clarify"})
+                return "An item already in your cart conflicts with this request. Would you like to remove it?"
+
+    dish, restaurant = choices[0]
+    await call("add_to_cart", {"dish_id": dish["id"], "quantity": intent.quantity})
+    emit("partial", {"text": f"I added {intent.quantity} × {dish['name']}. Preparing your preview…"})
+    state["last_request"] = text
+    state["limit"] = intent.total
+    if intent.cuisine == "Chinese" and "soy" in profile["allergens"]:
+        emit("outcome", {"kind": "alternative"})
+    message = await preview()
+    return f"I added {intent.quantity} × {dish['name']} from {restaurant['name']}. {message}"
+
+
+@router.get("/genie/state")
+def genie_state(user_id: CurrentUser) -> dict:
+    state = read_state(user_id)
+    pending = state.get("pending")
+    return {
+        "preview": pending if preview_active(pending) else None,
+        "order": state.get("order"),
+        "mode": "gemini" if os.getenv("GEMINI_API_KEY") else "guided",
+    }
+
+
+@router.post("/genie/chat")
+async def chat(turn: Turn, request: Request, user_id: CurrentUser,
+               auth: Annotated[HTTPAuthorizationCredentials, Depends(bearer)]) -> StreamingResponse:
+    async def events():
+        queue = asyncio.Queue()
+
+        def emit(event: str, data: dict):
+            queue.put_nowait((event, data))
+
+        async def run():
+            metrics = {"mode": "guided", "tool_calls": 0, "estimated_cost_usd": 0}
+            try:
+                async with locks[user_id.int % len(locks)]:
+                    state = await run_in_threadpool(read_state, user_id)
+                    profile = await run_in_threadpool(chat_profile, user_id)
+
+                    async def persist():
+                        await run_in_threadpool(save_state, user_id, state)
+
+                    async with tool_session(request.app, auth.credentials) as session:
+                        async def call(name, args=None):
+                            args = args or {}
+                            metrics["tool_calls"] += 1
+                            emit("tool", {"name": name, "status": "running",
+                                          "args": {k: v for k, v in args.items() if k != "confirmation_id"}})
+                            result = await session.call_tool(name, args)
+                            if result.isError:
+                                error = result.content[0].text if result.content else "The tool could not complete."
+                                emit("tool", {"name": name, "status": "error", "message": error})
+                                raise ToolFailure(error)
+                            data = result.structuredContent
+                            emit("tool", {"name": name, "status": "done"})
+                            if name in {"view_cart", "add_to_cart"}:
+                                emit("cart", data)
+                            return data
+
+                        try:
+                            answer = await assistant_turn(turn, state, profile, call, emit, persist, metrics)
+                        except ToolFailure as error:
+                            answer = str(error)
+                        await persist()
+                        emit("message", {"text": answer})
+            except Exception:
+                emit("error", {"message": "Genie couldn’t complete this request. Please try again."})
+            finally:
+                emit("done", metrics)
+
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                event, data = await queue.get()
+                yield packet(event, data)
+                if event == "done":
+                    break
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
+
+
+@router.get("/orders/{order_id}/events")
+async def order_events(order_id: UUID, user_id: CurrentUser) -> StreamingResponse:
+    first = await run_in_threadpool(track_snapshot, user_id, order_id)
+
+    async def events():
+        current = first
+        last_status = None
+        for _ in range(45):
+            if current["status"] != last_status:
+                yield packet("order", current)
+                last_status = current["status"]
+            if current["status"] in TERMINAL_STATES:
+                break
+            await asyncio.sleep(1)
+            current = await run_in_threadpool(track_snapshot, user_id, order_id)
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)

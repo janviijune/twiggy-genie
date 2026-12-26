@@ -118,9 +118,19 @@ def advance_cart_version(database: Database, user_id: UUID) -> None:
 
 
 def set_quantity(
-    database: Database, user_id: UUID, dish_id: str, quantity: int, *, increment: bool = False,
+    database: Database, user_id: UUID, dish_id: str, quantity: int, *,
+    increment: bool = False, remove_dish_id: str | None = None,
 ) -> Cart:
     customer = get_customer(database, user_id, lock=True)
+    if remove_dish_id:
+        if quantity == 0 or dish_id == remove_dish_id:
+            raise HTTPException(409, "Choose a different dish and a positive quantity for the swap.")
+        removed = database.execute(
+            "DELETE FROM cart_lines WHERE user_id = %s AND dish_id = %s",
+            (user_id, remove_dish_id),
+        )
+        if not removed.rowcount:
+            raise HTTPException(409, "The dish to swap is no longer in the cart.")
     if increment and quantity > 0:
         current = database.execute(
             "SELECT quantity FROM cart_lines WHERE user_id = %s AND dish_id = %s",
@@ -149,22 +159,22 @@ def set_quantity(
                WHERE cart_lines.quantity <> EXCLUDED.quantity""",
             (user_id, dish_id, quantity),
         )
-    if changed.rowcount:
+    if changed.rowcount or remove_dish_id:
         advance_cart_version(database, user_id)
     return load_cart(database, user_id, customer)
 
 
-def preview_order(database: Database, user_id: UUID) -> Preview:
+def preview_order(database: Database, user_id: UUID, *, genie: bool = False) -> Preview:
     customer = get_customer(database, user_id, lock=True)
     cart = load_cart(database, user_id, customer, validate=True)
     if not cart.items:
         raise HTTPException(409, "The cart is empty.")
     confirmation_id = uuid4()
     record = database.execute(
-        """INSERT INTO order_previews (id, user_id, cart_version, snapshot, expires_at)
-           VALUES (%s, %s, %s, %s, clock_timestamp() + interval '5 minutes')
+        """INSERT INTO order_previews (id, user_id, cart_version, snapshot, expires_at, genie_only)
+           VALUES (%s, %s, %s, %s, clock_timestamp() + interval '5 minutes', %s)
            RETURNING expires_at""",
-        (confirmation_id, user_id, customer["cart_version"], Jsonb(cart.model_dump(mode="json"))),
+        (confirmation_id, user_id, customer["cart_version"], Jsonb(cart.model_dump(mode="json")), genie),
     ).fetchone()
     return Preview(
         confirmation_id=confirmation_id,
@@ -176,7 +186,7 @@ def preview_order(database: Database, user_id: UUID) -> Preview:
 
 
 def place_order(
-    database: Database, user_id: UUID, confirmation: PlaceOrder,
+    database: Database, user_id: UUID, confirmation: PlaceOrder, *, genie: bool = False,
 ) -> Order | SecondConfirmationRequired:
     customer = get_customer(database, user_id, lock=True)
     preview = database.execute(
@@ -184,8 +194,8 @@ def place_order(
            WHERE id = %s AND user_id = %s FOR UPDATE""",
         (confirmation.confirmation_id, user_id),
     ).fetchone()
-    if preview is None:
-        raise HTTPException(404, "Order preview not found.")
+    if preview is None or preview["genie_only"] != genie:
+        raise HTTPException(404, "Order preview not found for this channel.")
     if preview["used_at"]:
         raise HTTPException(409, "The preview is no longer valid. Preview the cart again.")
     if preview["expired"]:

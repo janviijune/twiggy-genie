@@ -10,7 +10,7 @@ The server uses stateless Streamable HTTP with JSON responses. Clients should se
 | --- | --- | --- |
 | `search_restaurants` | Optional `q`, `cuisine`, `veg`, `max_price`, `min_rating`, `max_eta_minutes`, `min_spice_level`, `open_only`, `limit` | Matching restaurants and eligible dishes |
 | `get_menu` | `restaurant_id` | Catalog restaurant and menu |
-| `add_to_cart` | `dish_id`, optional `quantity` and `replace` | Updated cart. Adds one by default, replaces the quantity when `replace=true`, and removes a line when `quantity=0`. |
+| `add_to_cart` | `dish_id`, optional `quantity`, `replace`, and `remove_dish_id` | Updated cart. Adds one by default, replaces the quantity when `replace=true`, and removes a line when `quantity=0`. Set `remove_dish_id` for an atomic swap. |
 | `view_cart` | No inputs | Current user's cart |
 | `preview_order` | No inputs | Current cart snapshot and expiring confirmation ID |
 | `place_order` | `confirmation_id`, optional `confirm_high_total` | Placed order. Above ₹2,000, first call without the extra flag and ask for another explicit approval before retrying with `confirm_high_total: true`. |

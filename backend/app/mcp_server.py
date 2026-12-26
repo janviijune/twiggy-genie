@@ -136,9 +136,12 @@ async def get_menu(restaurant_id: str) -> ToolMenu:
 @mcp.tool(structured_output=True)
 async def add_to_cart(
     dish_id: str, quantity: Annotated[int, Field(ge=0, le=99)] = 1, replace: bool = False,
+    remove_dish_id: str | None = None,
 ) -> Cart:
-    """Add units to the cart. Use replace=true to set a quantity, or quantity=0 to remove a dish."""
-    return await commerce_call(checkout.set_quantity, dish_id, quantity, increment=not replace)
+    """Add units, set a quantity with replace=true, remove at zero, or swap out remove_dish_id."""
+    return await commerce_call(
+        checkout.set_quantity, dish_id, quantity, increment=not replace, remove_dish_id=remove_dish_id,
+    )
 
 
 @mcp.tool(annotations=READ_ONLY, structured_output=True)
@@ -150,7 +153,8 @@ async def view_cart() -> Cart:
 @mcp.tool(structured_output=True)
 async def preview_order() -> Preview:
     """Preview the current cart, total, and ETA. Ask the user to approve this preview."""
-    return await commerce_call(checkout.preview_order)
+    internal = getattr(mcp.get_context().request_context.request.state, "genie_internal", False)
+    return await commerce_call(checkout.preview_order, genie=internal)
 
 
 @mcp.tool(structured_output=True)
@@ -159,7 +163,8 @@ async def place_order(
 ) -> Order:
     """Place an approved preview. If asked for a second approval, ask the user before retrying."""
     confirmation = PlaceOrder(confirmation_id=confirmation_id, confirm_high_total=confirm_high_total)
-    result = await commerce_call(checkout.place_order, confirmation)
+    internal = getattr(mcp.get_context().request_context.request.state, "genie_internal", False)
+    result = await commerce_call(checkout.place_order, confirmation, genie=internal)
     if isinstance(result, checkout.SecondConfirmationRequired):
         raise ToolError(result.detail)
     return result

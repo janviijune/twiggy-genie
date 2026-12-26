@@ -1,82 +1,263 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { AnimatePresence, motion, MotionConfig } from "motion/react";
+import {
+  ArrowUp, Check, ChevronDown, Clock3, Flame, Leaf, Minus, Plus, Settings2,
+  ShoppingBag, Sparkles, Soup, Truck, Utensils, Wallet,
+} from "lucide-react";
+import { Auth, Brand, ProfileDialog, diets, label } from "./Account";
+import { api, stream } from "./api";
 import "./style.css";
 
-function App() {
-  const [attempt, setAttempt] = useState(0);
-  const [status, setStatus] = useState("checking");
+const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
+const chips = [
+  [Flame, "Spicy under ₹300", "Something spicy under 300 that arrives in 30 minutes"],
+  [Leaf, "Jain lunch", "Get me a light Jain lunch"],
+  [Wallet, "Dinner under ₹350", "Find a vegetarian dinner under 350"],
+];
+const stages = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"];
+const stageNames = ["Placed", "Accepted", "Preparing", "On the way", "Delivered"];
 
-  useEffect(() => {
-    const controller = new AbortController();
-
-    async function checkHealth() {
-      try {
-        const response = await fetch("/api/health", {
-          signal: controller.signal,
-          cache: "no-store",
-        });
-        if (!response.ok) {
-          throw new Error("Health check failed");
-        }
-
-        const data = await response.json();
-        setStatus(data.status === "ok" ? "online" : "error");
-      } catch {
-        if (!controller.signal.aborted) {
-          setStatus("error");
-        }
-      }
-    }
-
-    checkHealth();
-    return () => controller.abort();
-  }, [attempt]);
-
-  function retry() {
-    setStatus("checking");
-    setAttempt((current) => current + 1);
-  }
-
-  const message = {
-    checking: "Checking the API…",
-    online: "API connected",
-    error: "Couldn’t reach the API",
-  }[status];
-
-  return (
-    <main className="grid min-h-dvh place-items-center px-5 py-10">
-      <section
-        aria-labelledby="title"
-        className="w-full max-w-lg rounded-[2rem] border border-violet-200 bg-white p-7 shadow-xl shadow-violet-950/5 sm:p-10"
-      >
-        <h1 id="title" className="text-4xl font-bold tracking-tight sm:text-5xl">
-          Twiggy Genie
-        </h1>
-        <p className="mt-4 text-lg text-violet-950/80">Hello, world!</p>
-        <div className="mt-8 flex flex-wrap items-center gap-3">
-          <p
-            role="status"
-            className={
-              status === "online"
-                ? "rounded-full bg-emerald-100 px-4 py-2 text-sm font-medium text-emerald-950"
-                : "rounded-full bg-violet-100 px-4 py-2 text-sm font-medium text-violet-950"
-            }
-          >
-            {message}
-          </p>
-          {status === "error" && (
-            <button
-              type="button"
-              onClick={retry}
-              className="rounded-full bg-violet-900 px-4 py-2 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-violet-900"
-            >
-              Retry
-            </button>
-          )}
-        </div>
-      </section>
-    </main>
-  );
+function ToolCard({ tool }) {
+  const [open, setOpen] = useState(false);
+  return <div className="tool-card">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span className="tool-icon"><Utensils size={14} /></span>
+      <span>{tool.name.replaceAll("_", " ")}</span>
+      <small className={tool.status === "error" ? "tool-error" : ""}>{tool.status === "running" ? "Running…" : tool.status === "error" ? "Blocked" : "Done"}</small>
+      <motion.span animate={{ rotate: open ? 180 : 0 }}><ChevronDown size={16} /></motion.span>
+    </button>
+    <AnimatePresence initial={false}>
+      {open && <motion.div className="tool-detail" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
+        {tool.message || Object.entries(tool.args || {}).map(([key, value]) => `${label(key)}: ${value}`).join(" · ") || "No arguments"}
+      </motion.div>}
+    </AnimatePresence>
+  </div>;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+function Tracker({ order }) {
+  if (!order) return null;
+  const index = stages.indexOf(order.status);
+  return <motion.section className="side-card tracker" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
+    <h2><Truck size={20} /> Order tracker</h2>
+    {order.status === "CANCELLED" ? <p className="muted">Order cancelled.</p> : <ol>
+      {stageNames.map((stage, position) => <li key={stage} className={position <= index ? "reached" : ""} aria-current={position === index ? "step" : undefined}>
+        <motion.span animate={{ scale: position === index ? 1.12 : 1 }}>{position <= index ? <Check size={12} /> : null}</motion.span>{stage}
+      </li>)}
+    </ol>}
+  </motion.section>;
+}
+
+function CartPanel({ cart, profile, busy, setQuantity, review }) {
+  const budget = Number(profile.budget);
+  const percent = budget > 0 ? Math.min(100, Math.round(cart.total / budget * 100)) : 0;
+  return <section className="side-card cart-card">
+    <h2><ShoppingBag size={19} /> Your cart <span className="cart-count">{cart.items.reduce((sum, item) => sum + item.quantity, 0)}</span></h2>
+    {cart.items.length ? <ul className="cart-items">
+      {cart.items.map((item) => <li key={item.dish_id}>
+        <div><strong>{item.name}</strong><p>{money.format(item.line_total)}</p></div>
+        <div className="quantity">
+          <button aria-label={`Remove one ${item.name}`} disabled={busy} onClick={() => setQuantity(item, item.quantity - 1)}><Minus size={14} /></button>
+          <span>{item.quantity}</span>
+          <button aria-label={`Add one ${item.name}`} disabled={busy || item.quantity >= 99} onClick={() => setQuantity(item, item.quantity + 1)}><Plus size={14} /></button>
+        </div>
+      </li>)}
+    </ul> : <div className="empty-cart"><span><Soup size={25} /></span><p>Your cart is empty</p><small>Ask Genie to find something you’ll like.</small></div>}
+    <div className="budget">
+      <div><span>Budget</span><strong>{money.format(cart.total)} / {money.format(budget)}</strong></div>
+      <progress max="100" value={percent} aria-label="Budget used" className={cart.total > budget ? "above-budget" : ""} />
+    </div>
+    {cart.items.length > 0 && <button className="primary review-button" disabled={busy} onClick={review}>Review cart</button>}
+  </section>;
+}
+
+function App() {
+  const [token, setToken] = useState(() => sessionStorage.getItem("twiggy-token") || "");
+  const [profile, setProfile] = useState(null);
+  const [cart, setCart] = useState({ items: [], total: 0 });
+  const [preview, setPreview] = useState(null);
+  const [order, setOrder] = useState(null);
+  const [mode, setMode] = useState("guided");
+  const [entries, setEntries] = useState([]);
+  const [text, setText] = useState("");
+  const [partial, setPartial] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [mobile, setMobile] = useState("chat");
+  const bottom = useRef(null);
+  const input = useRef(null);
+  const busyRef = useRef(false);
+
+  function useToken(value) {
+    if (value) sessionStorage.setItem("twiggy-token", value);
+    else sessionStorage.removeItem("twiggy-token");
+    setProfile(null);
+    setEntries([]);
+    setError("");
+    setProfileOpen(false);
+    setToken(value);
+  }
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    Promise.all([api("/api/profile", { token }), api("/api/cart", { token }), api("/api/genie/state", { token })])
+      .then(([who, bag, state]) => {
+        if (!active) return;
+        setProfile(who);
+        setCart(bag);
+        setPreview(state.preview);
+        setOrder(state.order);
+        setMode(state.mode);
+      }).catch((failure) => {
+        if (active) setError(failure.message);
+      });
+    return () => { active = false; };
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || !order?.order_id) return;
+    const controller = new AbortController();
+    stream(`/api/orders/${order.order_id}/events`, {
+      token, signal: controller.signal, onEvent: (_, snapshot) => setOrder(snapshot),
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("Live tracking paused. Refresh to reconnect.");
+    });
+    return () => controller.abort();
+  }, [token, order?.order_id]);
+
+  useEffect(() => {
+    if (entries.length || preview) bottom.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }, [entries, preview]);
+
+  function addEntry(role, content) {
+    setEntries((current) => [...current, { id: crypto.randomUUID(), role, ...content }]);
+  }
+
+  async function send(body, shownText = body.text) {
+    if (busyRef.current || (body.action === "message" && !body.text?.trim())) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    setMobile("chat");
+    if (shownText) addEntry("user", { text: shownText });
+    setText("");
+    try {
+      await stream("/api/genie/chat", {
+        token, body,
+        onEvent(event, data) {
+          if (event === "cart") setCart(data);
+          if (event === "preview") setPreview(data);
+          if (event === "preview_cleared") setPreview(null);
+          if (event === "order") {
+            setOrder(data);
+            if (data.status === "PLACED") setCart({ items: [], total: 0 });
+          }
+          if (event === "partial") setPartial(data.text);
+          if (event === "message") { setPartial(""); addEntry("genie", data); }
+          if (event === "suggestions") addEntry("suggestions", data);
+          if (event === "error") setError(data.message);
+          if (event === "done" && data.mode !== "guided") setMode(data.mode);
+          if (event === "tool") {
+            if (data.status === "running") addEntry("tool", data);
+            else setEntries((current) => {
+              const index = current.findLastIndex((entry) => entry.role === "tool" && entry.name === data.name && entry.status === "running");
+              return current.map((entry, position) => position === index ? { ...entry, ...data } : entry);
+            });
+          }
+        },
+      });
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+      setPartial("");
+      input.current?.focus();
+    }
+  }
+
+  async function setQuantity(item, quantity) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      setCart(await api(`/api/cart/items/${item.dish_id}`, { token, method: "PUT", body: { quantity } }));
+      setPreview(null);
+    } catch (failure) {
+      setError(failure.message);
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  function sendText(message) {
+    send({ action: "message", text: message, approval_step: preview?.approval_step });
+  }
+
+  if (!token) return <Auth onToken={useToken} />;
+  if (!profile) return <main className="loading-page"><Brand /><p role={error ? "alert" : "status"}>{error || "Opening your kitchen…"}</p>{error && <button className="primary" onClick={() => useToken("")}>Back to sign in</button>}</main>;
+
+  return <div className="app-shell">
+    <header className="topbar"><Brand /><div className="top-actions">
+      <span className="city">{profile.city}</span>
+      <button className="profile-button" aria-label="Profile" onClick={() => setProfileOpen(true)}><Settings2 size={17} /><span>Profile</span></button>
+    </div></header>
+    <div className="workspace">
+      <section className={`chat-panel ${mobile === "cart" ? "hide-mobile" : ""}`} aria-label="Chat with Genie">
+        <div className="chat-heading"><span className="genie-icon"><Sparkles size={20} /></span><div><h1>Genie</h1><p>{mode === "gemini" ? "Gemini ordering" : "Guided ordering"}</p></div></div>
+        <div className="messages" role="log" aria-live="polite">
+          {entries.length === 0 && <div className="starter">
+            <span className="starter-icon"><Soup size={37} strokeWidth={1.6} /></span>
+            <h2>What are you craving?</h2>
+            <p>Tell Genie what sounds good, or start with one of these.</p>
+            <div className="prompt-chips">{chips.map(([Icon, title, prompt]) => <button key={title} disabled={busy} onClick={() => sendText(prompt)}><Icon size={17} />{title}</button>)}</div>
+          </div>}
+          {entries.map((entry) => <motion.div key={entry.id} className={`entry ${entry.role}`} initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
+            {entry.role === "tool" ? <ToolCard tool={entry} /> : entry.role === "suggestions" ? <div className="suggestions">{entry.items.map((item, index) => <button key={`${item.name}-${index}`} disabled={busy} onClick={() => sendText(`Order ${item.name}`)}><strong>{item.name}</strong><span>{money.format(item.price)} · {item.eta_minutes} min</span></button>)}</div> : <p>{entry.text}</p>}
+          </motion.div>)}
+          <AnimatePresence>
+            {preview && <motion.section className="preview" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
+              <div className="preview-title"><h3>{preview.approval_step === 2 ? "Confirm again" : "Order preview"}</h3><strong>{money.format(preview.cart.total)}</strong></div>
+              <ul>{preview.cart.items.map((item) => <li key={item.dish_id}>{item.quantity} × {item.name}</li>)}</ul>
+              {preview.cart.eta_minutes && <p><Clock3 size={15} /> About {preview.cart.eta_minutes} min{preview.cart.eta_uses_city_center ? " from city centre estimate" : ""}</p>}
+              {preview.above_budget && <p className="budget-note">Above your default budget</p>}
+              <div className="preview-actions">
+                <button disabled={busy} className="primary" onClick={() => send({ action: "confirm", confirmation_id: preview.confirmation_id, approval_step: preview.approval_step }, preview.approval_step === 2 ? "Confirm again" : "Confirm order")}><Check size={17} />{preview.approval_step === 2 ? "Confirm again" : "Confirm"}</button>
+                <button disabled={busy} className="text-button" onClick={() => send({ action: "decline" }, "Not now")}>Not now</button>
+              </div>
+            </motion.section>}
+          </AnimatePresence>
+          {busy && <p className="working" role="status"><Sparkles size={15} /> {partial || "Working on it…"}</p>}
+          <div ref={bottom} />
+        </div>
+        <div className="composer-area">
+          {error && <p className="error" role="alert">{error}</p>}
+          <form onSubmit={(event) => { event.preventDefault(); sendText(text); }}>
+            <input ref={input} value={text} onChange={(event) => setText(event.target.value)} placeholder="Ask for something delicious…" aria-label="Message Genie" maxLength={600} />
+            <button className="send-button" disabled={busy || !text.trim()} aria-label="Send message"><ArrowUp size={21} /></button>
+          </form>
+        </div>
+      </section>
+      <aside className={`sidebar ${mobile === "chat" ? "hide-mobile" : ""}`}>
+        <section className="side-card preferences"><h2><Leaf size={19} /> Food preferences</h2>
+          <div className="tag-row"><span className="pill mint">{diets[profile.diet]}</span>
+            {profile.allergens.map((item) => <span className="pill peach" key={item}>No {label(item)}</span>)}
+          </div>
+        </section>
+        <CartPanel cart={cart} profile={profile} busy={busy} setQuantity={setQuantity} review={() => send({ action: "review" }, "Review my cart")} />
+        <Tracker order={order} />
+      </aside>
+    </div>
+    <nav className="mobile-tabs" aria-label="Workspace">
+      <button className={mobile === "chat" ? "selected" : ""} onClick={() => setMobile("chat")}><Sparkles size={18} /> Genie</button>
+      <button className={mobile === "cart" ? "selected" : ""} onClick={() => setMobile("cart")}><ShoppingBag size={18} /> Cart & tracking</button>
+    </nav>
+    {profileOpen && <ProfileDialog profile={profile} token={token} close={() => setProfileOpen(false)} onProfile={(updated) => { setProfile(updated); setPreview(null); }} signOut={() => useToken("")} />}
+  </div>;
+}
+
+createRoot(document.getElementById("root")).render(<MotionConfig reducedMotion="user"><App /></MotionConfig>);
