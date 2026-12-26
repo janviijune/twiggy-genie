@@ -142,6 +142,11 @@ async def check(origin):
             response.raise_for_status()
             dish = next(dish for dish in response.json()["dishes"] if dish["id"] == item["dish_id"])
             assert dish["spice_level"] >= 3 and dish["veg_type"] == "veg" and "peanut" not in dish["allergens"]
+        trace = await chat("Could you check if the first pick has dairy?")
+        first = picks[0]
+        answer = last_event(trace, "message")["text"]
+        assert first["name"] in answer and first["restaurant_name"] in answer and f"₹{first['price']:,}" in answer
+        assert "Listed allergen tags" in answer
         trace = await chat("Which of those is fastest?")
         fastest = min(picks, key=lambda card: card["eta_minutes"])
         assert fastest["name"] in last_event(trace, "message")["text"]

@@ -6,7 +6,7 @@ from backend.app.genie_intent import item_matches, parse_intent
 from backend.app.restaurant_search import CITY_CENTERS, travel_minutes
 
 QUESTION = re.compile(
-    r"^(?:what|which|where|when|how|is|are|does|do|can i see|can you (?:tell|compare)|"
+    r"^(?:what|which|where|when|how|is|are|does|do|can i see|(?:can|could|would) you (?:tell|compare|check|let me know)|"
     r"tell me about|compare|list|show me the menu|and (?:the |what about )?)\b", re.I,
 )
 
@@ -50,7 +50,7 @@ def catalog_vocabulary(city: str) -> dict:
 
 def suggested_dish_answer(text: str, profile: dict, cards: list[dict], topic: dict) -> tuple[str, dict] | None:
     question = catalog_terms(text)
-    if not cards or not re.match(r"(?:which|what|how|does|is|tell me|and)\b", question):
+    if not cards or not QUESTION.search(question):
         return None
     if re.search(r"\b(?:of (?:these|those|them)|among (?:these|those|them)|these options)\b", question):
         if re.search(r"\b(?:fastest|quickest|faster|sooner)\b", question):
