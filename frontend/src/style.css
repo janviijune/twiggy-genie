@@ -72,6 +72,11 @@ html:has(.chat-panel[open]) { overflow: hidden; overflow-anchor: none; }
 .tool-detail { opacity: .9; padding: 0 12px 9px 12px; overflow: hidden; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .genie-activity { color: var(--muted); font-size: 13px; }
 .genie-activity summary { cursor: pointer; width: fit-content; }
+.combination-card { margin: 8px 0; padding: 10px; border: 1px solid #f1dbe4; border-radius: 14px; background: var(--paper); }
+.combination-items { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; list-style: none; padding: 0; }
+.combination-items li { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.combination-items img, .combination-items .food-photo-empty { width: 100%; height: clamp(68px, 13dvh, 126px); object-fit: cover; border-radius: 8px; }
+.combination-card .primary { margin-right: 6px; }
 .genie-activity .tool-card { margin-top: 5px; }
 .preview { border: 1px solid #edb6cd; background: #fff2f7; border-radius: 15px; padding: 16px; margin: 10px 0; max-width: 475px; }
 .preview-title, .preview-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

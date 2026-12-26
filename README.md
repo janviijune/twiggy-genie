@@ -12,6 +12,10 @@ You can also ask catalog questions without changing your cart. Try “Which of t
 
 Say “any budget” to remove the cap from the current search, including after an empty result. Your saved budget, diet, and allergen preferences stay in place. If you ask for a cheaper or faster option and the list already contains the best match, Genie tells you the lowest available price or shortest estimated delivery.
 
+Try “spicy and sweet,” then **Swap this dish** to change one course before selecting **Add both**. Genie checks the combined cart total and presents an order preview. You can declare allergies in chat, including several at once. They apply to suggestions and checkout until you say “clear chat allergies.” That command leaves profile allergies in place. Allergen tags cannot establish how a restaurant handles cross-contact. Genie holds back selectable recommendations when the catalog cannot verify a declared allergen.
+
+See [the pairing and allergy upgrade notes](GENIE_UPGRADE.md) for the intent audit, catalog limits, modified files, and validation commands.
+
 Try “order a dosa,” then “make it two,” and confirm the updated preview. The tracker runs through five simulated delivery stages.
 
 ## Local setup

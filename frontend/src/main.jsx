@@ -6,7 +6,7 @@ import {
   ShoppingBag, Sparkles, Soup, Truck, Utensils, Wallet,
 } from "lucide-react";
 import { Auth, Brand, ProfileDialog, diets, label } from "./Account";
-import { AddedDish, FoodSuggestions, welcomePhoto } from "./FoodSuggestions";
+import { AddedDish, FoodCombinations, FoodSuggestions, welcomePhoto } from "./FoodSuggestions";
 import { Menu } from "./Menu";
 import { api, stream } from "./api";
 import "./style.css";
@@ -14,6 +14,7 @@ import "./style.css";
 const money = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
 const chips = [
   [Flame, "Spicy under ₹300", "Something spicy under 300 that arrives in 30 minutes"],
+  [Flame, "Spicy and sweet", "Suggest a spicy and sweet pairing"],
   [Leaf, "Jain lunch", "Get me a light Jain lunch"],
   [Wallet, "Dinner under ₹350", "Find a vegetarian dinner under 350"],
 ];
@@ -212,6 +213,7 @@ function App() {
     if (shownText) addEntry("user", { text: shownText });
     setText("");
     let suggestions;
+    let combinations;
     const activityId = crypto.randomUUID();
     try {
       await stream("/api/genie/chat", {
@@ -229,8 +231,10 @@ function App() {
             setPartial("");
             addEntry("genie", data);
             if (suggestions) addEntry("suggestions", suggestions);
+            if (combinations) addEntry("combinations", combinations);
           }
           if (event === "suggestions") suggestions = data;
+          if (event === "combinations") combinations = data;
           if (event === "replies") setReplies(data.items);
           if (event === "dish_added") addEntry("dish-added", data);
           if (event === "error") setError(data.message);
@@ -358,6 +362,9 @@ function App() {
               {entry.tools.map((tool, index) => <ToolCard key={`${tool.name}-${index}`} tool={tool} />)}
             </details>}
             {entry.role === "suggestions" && <FoodSuggestions heading="Genie’s picks" items={entry.items} busy={busy} onSelect={pickSuggestion} />}
+            {entry.role === "combinations" && <FoodCombinations items={entry.items} warning={entry.warning} busy={busy}
+              onSelect={(combo) => send({ action: "select_combo", combo_id: combo.combo_id }, "Add this pairing")}
+              onSwap={(combo, slot) => send({ action: "swap_combo", combo_id: combo.combo_id, slot }, `Swap ${combo.items[slot].name}`)} />}
             {entry.role === "dish-added" && <AddedDish item={entry.item} quantity={entry.quantity} />}
             {(entry.role === "user" || entry.role === "genie") && <p>{entry.text}</p>}
           </motion.div>)}

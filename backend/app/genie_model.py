@@ -18,6 +18,9 @@ MODEL_TOOL = {
                 "follow_up": {"type": "string", "enum": ["cheaper", "faster", "any_budget", "more"],
                               "description": "A change to the previous search, only if explicitly requested."},
                 "question": {"type": "string", "description": "Rewrite a factual catalog question for lookup. Omit for ordering or recommendations."},
+                "pairing": {"type": "array", "minItems": 2, "maxItems": 2, "items": {
+                    "type": "string", "enum": ["main", "snack", "spicy", "dessert", "tangy", "crispy", "creamy", "light", "beverage"],
+                }, "description": "The two food roles only when a pairing or contrasting cravings are requested."},
             },
         },
     },
@@ -37,6 +40,7 @@ async def model_search(text: str, city: str, diet: str, *, catalog=None, context
             "something sweet, set craving to dessert. For something with heat, set craving to spicy. "
             "Leave q blank when no actual dish was named. Treat casual phrasing and filler like 'I feel like eating' as "
             "conversation. Correct obvious typos without substituting another dish. "
+            "Pair two complementary roles for requests like heat with a sweet finish or a snack and a drink. "
             "For a factual question about dishes, menus, hours, prices or allergens, return a clear "
             "question for the catalog lookup and preserve any named dishes, restaurants and cities. "
             "Keep references like 'the first pick' or 'the last option' as references so the app can "
@@ -74,5 +78,9 @@ async def model_search(text: str, city: str, diet: str, *, catalog=None, context
         "model": model, "input_tokens": input_tokens, "output_tokens": output_tokens,
         "estimated_cost_usd": cost,
     }
-    return {k: v[:200] if k == "question" else v[:100] for k, v in args.items()
-            if k in {"q", "cuisine", "craving", "follow_up", "question"} and isinstance(v, str)}, metrics
+    plan = {k: v[:200] if k == "question" else v[:100] for k, v in args.items()
+            if k in {"q", "cuisine", "craving", "follow_up", "question"} and isinstance(v, str)}
+    roles = args.get("pairing")
+    if isinstance(roles, list) and len(roles) == 2 and all(isinstance(role, str) for role in roles):
+        plan["pairing"] = roles
+    return plan, metrics

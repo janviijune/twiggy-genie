@@ -74,13 +74,15 @@ class SearchFilters(BaseModel):
 
 
 def get_customer(database: Database, user_id: UUID, *, lock: bool = False) -> dict:
-    query = """SELECT address, city, diet, allergens, budget, delivery_lat, delivery_lng, cart_version
+    query = """SELECT address, city, diet, allergens, budget, delivery_lat, delivery_lng, cart_version,
+                      genie_allergies
                FROM users WHERE id = %s"""
     if lock:
         query += " FOR UPDATE"
     customer = database.execute(query, (user_id,)).fetchone()
     if customer is None:
         raise HTTPException(401, "The account is unavailable.")
+    customer["allergens"] = sorted(set(customer["allergens"]) | set(customer["genie_allergies"]))
     return customer
 
 

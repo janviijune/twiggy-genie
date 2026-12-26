@@ -20,12 +20,14 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
 from backend.app.auth import Connection, CurrentUser, bearer
-from backend.app.checkout import track_order, view_cart
+from backend.app.checkout import preview_order as checkout_preview, set_quantity, track_order, view_cart
 from backend.app.database import database_session
-from backend.app.genie_catalog import catalog_answer, catalog_vocabulary, is_catalog_question, suggested_dish_answer
-from backend.app.genie_intent import Intent, item_matches, parse_intent, refine_suggestions, search_follow_up
+from backend.app.food_rules import ALLERGY_NOTE, untracked_allergens
+from backend.app.genie_catalog import catalog_answer, catalog_names, catalog_terms, catalog_vocabulary, is_catalog_question, suggested_dish_answer
+from backend.app.genie_intent import DESSERT_NAMES, Intent, allergy_declaration, item_matches, parse_intent, refine_suggestions, search_follow_up
 from backend.app.genie_model import model_search
-from backend.app.restaurant_search import SearchFilters, get_customer, search_restaurants
+from backend.app.genie_recommend import ROLE_LABELS, dish_base, find_pairings, preparation_idea, protein_ingredient, role_match, role_reason
+from backend.app.restaurant_search import SearchFilters, get_customer, search_restaurants, travel_minutes
 
 router = APIRouter(prefix="/api")
 locks = [asyncio.Lock() for _ in range(64)]
@@ -39,8 +41,10 @@ class Turn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     text: Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] = ""
-    action: Literal["message", "review", "confirm", "decline", "select_starter", "select_suggestion"] = "message"
+    action: Literal["message", "review", "confirm", "decline", "select_starter", "select_suggestion", "select_combo", "swap_combo"] = "message"
     dish_id: Annotated[str, StringConstraints(pattern=r"^D[0-9]{4}$")] | None = None
+    combo_id: Annotated[str, StringConstraints(pattern=r"^D[0-9]{4}:D[0-9]{4}$")] | None = None
+    slot: Literal[0, 1] | None = None
     confirmation_id: UUID | None = None
     approval_step: Literal[1, 2] | None = None
 
@@ -53,6 +57,10 @@ class Suggestion(BaseModel):
     cuisine: str
     price: int
     eta_minutes: int
+    category: str = ""
+    description: str = ""
+    reason: str = ""
+    warning: str = ""
 
 
 class SuggestionList(BaseModel):
@@ -84,6 +92,33 @@ def chat_profile(user_id: UUID) -> dict:
     with database_session() as database:
         return get_customer(database, user_id)
 
+
+def update_genie_allergies(user_id: UUID, names: list[str], *, clear=False) -> dict:
+    with database_session() as database:
+        current = get_customer(database, user_id, lock=True)["genie_allergies"]
+        updated = [] if clear else sorted(set(current) | set(names))
+        if updated != current:
+            database.execute("UPDATE users SET genie_allergies=%s, cart_version=cart_version+1 WHERE id=%s", (updated, user_id))
+        return get_customer(database, user_id)
+
+
+def add_combo(user_id: UUID, combo: dict, intent: Intent) -> dict:
+    with database_session() as database:
+        customer = get_customer(database, user_id, lock=True)
+        for item in combo["items"]:
+            row = database.execute(
+                "SELECT d.*, r.city, r.is_open, r.lat, r.lng FROM dishes d "
+                "JOIN restaurants r ON r.id=d.restaurant_id WHERE d.id=%s FOR SHARE OF d, r", (item["dish_id"],),
+            ).fetchone()
+            if (not row or row["city"] != customer["city"] or row["price"] != item["price"]
+                    or not item_matches(row, replace(intent, dessert=False), customer)
+                    or intent.eta is not None and travel_minutes(row, customer) + row["prep_minutes"] > intent.eta):
+                raise HTTPException(409, "This pairing changed. Ask Genie to refresh the options.")
+            set_quantity(database, user_id, item["dish_id"], intent.quantity, increment=True)
+        preview = checkout_preview(database, user_id, genie=True)
+        if intent.total is not None and preview.cart.total > intent.total:
+            raise HTTPException(409, "Your cart changed and this pairing would exceed the budget. Ask for a fresh pairing.")
+        return preview.model_dump(mode="json")
 
 def packet(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -139,11 +174,17 @@ def choices_from(search: dict, intent, profile: dict, cart: dict) -> list[tuple[
     return sorted(choices, key=lambda pair: (pair[0]["price"], -pair[0]["rating"], pair[0]["eta_minutes"]))
 
 
-def suggestion_card(dish: dict, restaurant: dict) -> Suggestion:
+def suggestion_card(dish: dict, restaurant: dict, *, role="", allergy=False) -> Suggestion:
+    diet = "Jain-friendly" if dish["jain_friendly"] else {"veg": "Vegetarian", "egg": "Contains egg", "nonveg": "Non-vegetarian"}[dish["veg_type"]]
     return Suggestion(
         dish_id=dish["id"], name=dish["name"],
         restaurant_id=restaurant["id"], restaurant_name=restaurant["name"],
         cuisine=restaurant["cuisine"], price=dish["price"], eta_minutes=dish["eta_minutes"],
+        category=ROLE_LABELS[role] if role else restaurant["cuisine"],
+        description=f"{diet} · {restaurant['cuisine']}",
+        reason=role_reason(dish, role) if role else f"Listed heat level {dish['spice_level']}/5.",
+        warning=("Listed allergens: " + ", ".join(dish["allergens"])) if dish["allergens"] else
+                ("No allergen tags listed. Verification is needed." if allergy else ""),
     )
 
 
@@ -187,7 +228,7 @@ async def cart_matches_request(cart: dict, intent: Intent, profile: dict, call) 
     return True
 
 
-async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, persist, metrics) -> str:
+async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, persist, metrics, user_id: UUID) -> str:
     text = turn.text.strip()
     pending = state.get("pending")
     action = turn.action
@@ -199,6 +240,57 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
     def clear_preview():
         state.pop("pending", None)
         emit("preview_cleared", {})
+
+    note = ""
+    declared = []
+    if action == "message":
+        if re.fullmatch(r"clear (?:my )?chat allergies[.!? ]*", text, re.I):
+            await run_in_threadpool(update_genie_allergies, user_id, [], clear=True)
+            clear_preview()
+            state.pop("combinations", None)
+            state.pop("suggestions", None)
+            return "I cleared the allergies you declared in chat. Your profile allergies still apply."
+        declared, remaining_text = allergy_declaration(text)
+        if declared:
+            profile = await run_in_threadpool(update_genie_allergies, user_id, declared)
+            clear_preview()
+            state.pop("suggestions", None)
+            state.pop("combinations", None)
+            note = "I’ll keep " + ", ".join(name.replace("_", " ") for name in declared) + " out of our picks. "
+            text = remaining_text
+
+    async def pair_options(intent, cart, result, *, fixed=None, slot=None, wanted="", exclude=(), rank=""):
+        relaxed = replace(intent, query="", dessert=False, spice=None)
+        choices = choices_from(result, relaxed, profile, cart)
+        pairs = find_pairings(choices, intent, None if intent.total is None else intent.total - cart["total"],
+                              fixed=fixed, replace_slot=slot, wanted=wanted, exclude=exclude, rank=rank)
+        if not pairs:
+            return None
+        rank_note = ""
+        earlier = state.get("combinations", {}).get("items", [])
+        if rank in {"cheaper", "faster"} and earlier:
+            field, index = ("total", 3) if rank == "cheaper" else ("eta_minutes", 4)
+            best = pairs[0][index]
+            threshold = min(item[field] for item in earlier)
+            if best >= threshold:
+                pairs = [pair for pair in pairs if pair[index] == best]
+                rank_note = (f"₹{best:,} is the lowest pairing price I found. " if rank == "cheaper"
+                             else f"About {best} minutes is the fastest pairing estimate I found. ")
+            else:
+                pairs = [pair for pair in pairs if pair[index] < threshold]
+        combos = [{"combo_id": key, "items": [suggestion_card(dish, restaurant, role=role, allergy=bool(profile["allergens"])).model_dump()
+                                             for (dish, restaurant), role in zip((left, right), intent.pairing)],
+                   "total": total, "eta_minutes": eta, "quantity": intent.quantity}
+                  for key, left, right, total, eta in pairs]
+        state["combinations"] = {"items": combos, "intent": asdict(intent), "exclude": sorted(exclude)}
+        state["search_context"] = asdict(intent)
+        state.pop("suggestions", None)
+        state.pop("catalog_topic", None)
+        emit("combinations", {"items": combos, "warning": ALLERGY_NOTE if profile["allergens"] else ""})
+        emit("replies", {"items": ["More options", "Something cheaper", "Something faster"]})
+        first, second = combos[0]["items"]
+        intro = "I kept the other dish and found these replacements." if fixed else "Here’s a pairing that brings those cravings together."
+        return f"{note}{rank_note}{intro} Try {first['name']} with {second['name']} for ₹{combos[0]['total']:,}. " + (ALLERGY_NOTE if profile["allergens"] else "You can swap either item before adding both.")
 
     async def interpret(context):
         try:
@@ -222,6 +314,45 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         state.pop("pending", None)
         emit("preview_cleared", {})
         return "Okay. Your cart is available if you want to make changes."
+
+    combo_state = state.get("combinations", {})
+    requested_swap = re.search(r"\b(?:swap|replace|change) (?:the |my )?(dessert|main|snack|starter|first|second)(?: (?:with|for) (.+))?", text, re.I)
+    if action in {"select_combo", "swap_combo"} or action == "message" and requested_swap and combo_state.get("items"):
+        combos = combo_state.get("items", [])
+        combo = next((item for item in combos if item["combo_id"] == turn.combo_id), None) if turn.combo_id else next(iter(combos), None)
+        if not combo or "intent" not in combo_state:
+            return "That pairing was updated. Ask for fresh options to use your current preferences."
+        intent = Intent(**combo_state["intent"])
+        if action == "select_combo":
+            if turn.combo_id is None:
+                return "Choose a pairing card to add its two dishes."
+            try:
+                result = await run_in_threadpool(add_combo, user_id, combo, intent)
+            except HTTPException as error:
+                return str(error.detail)
+            state["pending"] = {**result, "approval_step": 1}
+            state["limit"] = intent.total
+            state.pop("combinations", None)
+            await persist()
+            emit("cart", result["cart"])
+            emit("preview", state["pending"])
+            return f"Both dishes are in your cart. Review the ₹{result['cart']['total']:,} preview before confirming."
+        slot = turn.slot
+        wanted = ""
+        if requested_swap:
+            role = {"starter": "snack"}.get(requested_swap[1].lower(), requested_swap[1].lower())
+            slot = 0 if role == "first" else 1 if role == "second" else 0 if role == "main" else next((i for i, value in enumerate(intent.pairing) if value == role), None)
+            wanted = (requested_swap[2] or "").strip(" .!?").casefold()
+        if slot is None:
+            return "Which part of the pairing would you like to swap?"
+        if intent.pairing[slot] == "named":
+            roles = list(intent.pairing)
+            roles[slot] = "dessert" if dish_base(combo["items"][slot]["name"]) in DESSERT_NAMES else "main"
+            intent = replace(intent, pairing=tuple(roles))
+        cart = await call("view_cart")
+        result = await call("search_restaurants", {"limit": 30})
+        message = await pair_options(intent, cart, result, fixed=combo["items"], slot=slot, wanted=wanted)
+        return message or "I can keep the other dish. This swap has no verified match within your current budget and preferences. Try another item or set a new budget."
 
     if action == "confirm":
         if not preview_active(pending):
@@ -349,15 +480,30 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         return "Hey! Tell me what you’re craving. I can find something spicy, quick, or within your budget."
 
     previous = Intent(**search_context) if search_context else None
+    if declared and not text and not previous:
+        return note + ALLERGY_NOTE + " What are you craving?"
     follow_up = search_follow_up(text)
     if follow_up and not previous:
         emit("outcome", {"kind": "clarify"})
         return "What dish or kind of food should I look for?"
     refined = refine_suggestions(text, previous) if previous else None
     intent = refined or parse_intent(text, profile)
+    if declared and not text and previous:
+        intent = replace(previous, browse=True)
+        refined = intent
+    elif previous and re.match(r"^(?:but )?(?:i )?(?:also|too|and)\b", text, re.I) and intent.dessert and previous.spice:
+        intent = replace(previous, pairing=("spicy", "dessert"), dessert=True, browse=True,
+                         total=intent.total if intent.total is not None else previous.total)
+        refined = intent
+    untracked = untracked_allergens([*profile["allergens"], *intent.allergens])
+    if untracked:
+        return (note + f"The menu doesn’t track {', '.join(sorted(untracked))} consistently. "
+                + preparation_idea(intent, profile["allergens"]) + " " + ALLERGY_NOTE + " "
+                "I’ll hold back selectable dishes until the restaurant can verify those details.")
     if intent.unsafe_request:
         emit("outcome", {"kind": "refused"})
-        return "That dish conflicts with your allergy settings. Would you like an alternative?"
+        emit("replies", {"items": ["Suggest a vegetarian main", "Suggest something spicy"]})
+        return "That dish conflicts with your allergy settings. A separately prepared vegetarian main is one direction to explore. " + ALLERGY_NOTE
 
     if intent.quantity_edit or intent.less_spicy:
         clear_preview()
@@ -404,6 +550,10 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         model_args = await interpret({"search": search_context, "shown": shown})
     question = model_args.pop("question", "")
     model_follow_up = model_args.pop("follow_up", "")
+    roles = model_args.pop("pairing", [])
+    if (not intent.pairing and len(roles) == 2 and all(role in ROLE_LABELS and role != "named" for role in roles)):
+        intent.pairing = tuple(roles)
+        intent.browse = True
     if question and is_catalog_question(question) and not re.search(r"\b(?:order|add|get me)\b", text, re.I):
         answer = await run_in_threadpool(suggested_dish_answer, question, profile, shown, topic)
         if not answer:
@@ -442,6 +592,37 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
     if intent.browse and intent.total is None and not intent.any_budget:
         intent.total = int(profile["budget"])
     state["search_context"] = asdict(intent)
+    if intent.pairing:
+        state.pop("suggestions", None)
+        filters = {"limit": 30}
+        if intent.eta is not None:
+            filters["max_eta_minutes"] = intent.eta
+        result = await call("search_restaurants", filters)
+        combo_exclude = set(combo_state.get("exclude", [])) if follow_up == "more" else set()
+        if follow_up == "more":
+            combo_exclude.update(item["combo_id"] for item in combo_state.get("items", []))
+        message = await pair_options(intent, cart, result, exclude=combo_exclude, rank=follow_up)
+        if message:
+            return message
+        state.pop("combinations", None)
+        partial = replace(intent, query="", dessert=False, pairing=(), spice=None, browse=True)
+        role = intent.pairing[0]
+        singles = [pair for pair in choices_from(result, partial, profile, cart) if role_match(pair[0], role, intent.spice)]
+        if singles and follow_up != "more":
+            picks = [suggestion_card(dish, restaurant, role=role, allergy=bool(profile["allergens"])).model_dump()
+                     for dish, restaurant in singles[:3]]
+            state["suggestions"] = {"items": picks, "intent": asdict(partial), "request": text}
+            emit("suggestions", {"items": picks})
+            emit("replies", {"items": ["Any budget", "Something milder"] if intent.total is not None else ["Something milder"]})
+            if "beverage" in intent.pairing:
+                return note + "These snacks are listed. This catalog has no drinks, but lime water is a serving idea outside the menu."
+            return note + "These single dishes fit the search. There isn’t a second course that completes the pair under the current filters. You can start with one and adjust the pairing budget." + (f" {ALLERGY_NOTE}" if profile["allergens"] else "")
+        if "beverage" in intent.pairing:
+            return "There aren’t any drinks listed in this catalog. A snack with lime water is one serving idea. I can look up an available snack if you’d like."
+        emit("replies", {"items": ["Any budget", "Something milder"] if intent.total is not None else ["Something milder"]})
+        return (note + preparation_idea(intent, profile["allergens"]) + " "
+                "The catalog doesn’t have a selectable pairing under these filters. You can change the budget or choose a smaller course.")
+    state.pop("combinations", None)
     if intent.restaurant:
         filters["q"] = intent.restaurant
     elif intent.query:
@@ -488,6 +669,8 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
     if exclude:
         choices = [(dish, restaurant) for dish, restaurant in choices
                    if dish["name"].split(" (", 1)[0].casefold() not in exclude]
+    if intent.protein:
+        choices = [pair for pair in choices if protein_ingredient(pair[0]["name"])]
     state["search_context"] = asdict(intent)
     if not choices:
         emit("outcome", {"kind": "refused"})
@@ -501,15 +684,40 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
                 emit("replies", {"items": replies})
         if exclude:
             return "You’ve seen the dishes I could find with those preferences. What would you like to change?"
+        if not intent.restaurant and (intent.query or intent.cuisine):
+            broader = await call("search_restaurants", {k: v for k, v in original_filters.items() if k not in {"q", "cuisine"} or k == "cuisine" and intent.dessert})
+            named = catalog_names([row for menu in broader["restaurants"] for row in menu["dishes"]], catalog_terms(text), "name")
+            if len(named) == 2 and re.search(r"\b(?:and|with|plus)\b", text, re.I):
+                pairing = replace(intent, pairing=("named", "named"), pair_names=tuple(name.casefold() for name in named), browse=True)
+                message = await pair_options(pairing, cart, broader)
+                if message:
+                    return message
+            alternate_intent = replace(intent, query="", cuisine="", browse=True)
+            if alternate_intent.total is None and not alternate_intent.any_budget:
+                alternate_intent.total = int(profile["budget"])
+            alternatives = choices_from(broader, alternate_intent, profile, cart)
+            if intent.protein:
+                alternatives = [pair for pair in alternatives if protein_ingredient(pair[0]["name"])]
+            similar = [pair for pair in alternatives if any(part in pair[0]["name"].casefold() for part in intent.query.split() if len(part) > 3)]
+            if alternatives:
+                picks = [card.model_dump() for card in suggestion_cards(similar or alternatives)]
+                state["suggestions"] = {"items": picks, "request": text, "intent": asdict(alternate_intent), "exclude": []}
+                emit("suggestions", {"items": picks})
+                emit("replies", {"items": ["More options", "Something cheaper"]})
+                return (note + ("I found these similar menu items" if similar else "These are different dishes available in your city")
+                        + f": {', '.join(card['name'] for card in picks)}. They fit the remaining filters." +
+                        (f" {ALLERGY_NOTE}" if profile["allergens"] else ""))
         if refined:
             return "I couldn’t find a match with that change and your earlier preferences. What would you like to adjust?"
         if intent.restaurant:
-            return "I couldn’t find an open match for that restaurant in your city. Which other restaurant would you like?"
+            emit("replies", {"items": ["What restaurants are open?", "Suggest some dishes"]})
+            return "That restaurant isn’t orderable for this search. I can show open restaurants or look for a similar meal nearby."
         if intent.dessert:
-            return "I couldn’t find a dessert that fits your preferences and the current budget. What would you like to change?"
+            return "I couldn’t find a dessert within these filters. One idea is a smaller sweet course. This menu has fixed portions, so I can check what’s available at another budget."
         if intent.spice and intent.total is not None:
             return f"I couldn’t find a spicy option within ₹{intent.total:,} that fits your preferences. What budget should I try?"
-        return "I couldn’t find a dish that fits those constraints. Is there a different dish or cuisine you’d like?"
+        emit("replies", {"items": ["Suggest some dishes", "Which cuisines are available?"]})
+        return preparation_idea(intent, profile["allergens"]) + " I can show dishes or cuisines listed nearby, with your allergy restrictions still applied."
     if intent.browse:
         alternate = None
         rank = {"cheaper": "price", "faster": "eta_minutes"}.get(follow_up)
@@ -524,6 +732,7 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             elif previous_best is not None:
                 choices = [pair for pair in choices if pair[0][rank] < previous_best]
         picks = [card.model_dump() for card in suggestion_cards(choices, prefer_variety=rank is None)]
+        state.pop("combinations", None)
         state["suggestions"] = {"items": picks, "request": text, "intent": asdict(intent),
                                 "cart_total": cart["total"], "exclude": sorted(exclude)}
         state.pop("catalog_topic", None)
@@ -536,9 +745,10 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             opening = "With the budget cap removed, I’d suggest"
         else:
             opening = "I found something sweet" if intent.dessert else "Here’s a spicy option" if intent.spice else "I’d start with"
-        return (f"{opening}: {pick['name']} from {pick['restaurant_name']}. "
+        return (f"{note}{opening}: {pick['name']} from {pick['restaurant_name']}. "
                 f"It’s ₹{pick['price']:,} and takes about {pick['eta_minutes']} minutes. "
-                "Tap a dish to add it, or ask for cheaper or faster options.")
+                + ("These dishes name a protein-containing ingredient. The menu doesn’t list protein amounts. " if intent.protein else "")
+                + (ALLERGY_NOTE if profile["allergens"] else "Tap a dish to add it, or ask for cheaper or faster options."))
     if not await cart_matches_request(cart, intent, profile, call):
         emit("outcome", {"kind": "clarify"})
         return "An item already in your cart conflicts with this request. Would you like to remove it?"
@@ -620,7 +830,7 @@ async def chat(turn: Turn, request: Request, user_id: CurrentUser,
                             return data
 
                         try:
-                            answer = await assistant_turn(turn, state, profile, call, emit, persist, metrics)
+                            answer = await assistant_turn(turn, state, profile, call, emit, persist, metrics, user_id)
                         except ToolFailure as error:
                             answer = str(error)
                         await persist()

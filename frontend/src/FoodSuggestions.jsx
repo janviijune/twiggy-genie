@@ -30,6 +30,8 @@ export function AddedDish({ item, quantity }) {
       <span className="added-state"><Check size={14} /> Added to your cart</span>
       <strong>{item.name}</strong>
       <span className="food-restaurant">{item.restaurant_name}</span>
+            {item.reason && <span className="food-restaurant">{item.description} · {item.reason}</span>}
+            {item.warning && <span className="food-restaurant">{item.warning}</span>}
       <span className="added-details">
         <span>{quantity} × {money.format(item.price)}</span>
         <span className="food-time"><Clock3 size={13} /> {item.eta_minutes} min</span>
@@ -74,5 +76,29 @@ export function FoodSuggestions({ items, groups, busy, onSelect, heading, quanti
       {cards.map((variants) => <FoodCard key={groups ? dishName(variants[0].name) : variants[0].dish_id} variants={variants} busy={busy} onSelect={onSelect} quantities={quantities} />)}
     </ul>
     <p className="photo-caption">Illustrative food photos</p>
+  </section>;
+}
+
+export function FoodCombinations({ items, warning, busy, onSelect, onSwap }) {
+  return <section className="combination-list" aria-label="Genie’s pairings">
+    <h3 className="chat-suggestion-title">Genie’s pairings</h3>
+    {warning && <span className="food-restaurant">{warning}</span>}
+    {items.map((combo) => <article className="combination-card" key={combo.combo_id}>
+      <ul className="combination-items">
+        {combo.items.map((item, slot) => <li key={item.dish_id}>
+          <DishPhoto src={foodPhoto(item.name)} />
+          <strong>{item.name}</strong>
+          <span className="food-restaurant">{item.category} · {item.restaurant_name}</span>
+          <span className="food-restaurant">{item.description}</span>
+          <span className="food-restaurant">{money.format(item.price)} · {item.reason}</span>
+          {item.warning && <span className="food-restaurant">{item.warning}</span>}
+          <button type="button" className="text-button" disabled={busy} onClick={() => onSwap(combo, slot)} aria-label={`Swap ${item.name}`}>Swap this dish</button>
+        </li>)}
+      </ul>
+      <button type="button" className="primary" disabled={busy} onClick={() => onSelect(combo)} aria-label={`Add pairing with ${combo.items[0].name} and ${combo.items[1].name}`}>
+        Add both · {money.format(combo.total)}
+      </button>
+      <span className="food-restaurant"> About {combo.eta_minutes} min</span>
+    </article>)}
   </section>;
 }
