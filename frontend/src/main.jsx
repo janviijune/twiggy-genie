@@ -44,11 +44,13 @@ function ToolCard({ tool }) {
   </div>;
 }
 
-function Tracker({ order }) {
+function Tracker({ order, restaurantNames }) {
   if (!order) return null;
   const index = stages.indexOf(order.status);
+  const names = [...new Set(order.cart.items.map((item) => restaurantNames[item.restaurant_id]).filter(Boolean))];
   return <motion.section className="side-card tracker" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
     <h2><Truck size={20} /> Order tracker</h2>
+    {names.length > 0 && <p className="muted">{names.join(" · ")}</p>}
     {order.status === "CANCELLED" ? <p className="muted">Order cancelled.</p> : <ol>
       {stageNames.map((stage, position) => <li key={stage} className={position <= index ? "reached" : ""} aria-current={position === index ? "step" : undefined}>
         <motion.span animate={{ scale: position === index ? 1.12 : 1 }}>{position <= index ? <Check size={12} /> : null}</motion.span>{stage}
@@ -57,14 +59,18 @@ function Tracker({ order }) {
   </motion.section>;
 }
 
-function CartPanel({ cart, profile, busy, setQuantity, review }) {
+function CartPanel({ cart, profile, restaurantNames, busy, setQuantity, review }) {
   const budget = Number(profile.budget);
   const percent = budget > 0 ? Math.min(100, Math.round(cart.total / budget * 100)) : 0;
   return <section className="side-card cart-card">
     <h2><ShoppingBag size={19} /> Your cart <span className="cart-count">{cart.items.reduce((sum, item) => sum + item.quantity, 0)}</span></h2>
     {cart.items.length ? <ul className="cart-items">
       {cart.items.map((item) => <li key={item.dish_id}>
-        <div><strong>{item.name}</strong><p>{money.format(item.line_total)}</p></div>
+        <div>
+          <strong>{item.name}</strong>
+          {restaurantNames[item.restaurant_id] && <p className="muted">{restaurantNames[item.restaurant_id]}</p>}
+          <p>{money.format(item.line_total)}</p>
+        </div>
         <div className="quantity">
           <button aria-label={`Remove one ${item.name}`} disabled={busy} onClick={() => setQuantity(item, item.quantity - 1)}><Minus size={14} /></button>
           <span>{item.quantity}</span>
@@ -89,6 +95,7 @@ function App() {
   const [suggestionsRetry, setSuggestionsRetry] = useState(0);
   const [preview, setPreview] = useState(null);
   const [order, setOrder] = useState(null);
+  const [restaurantNames, setRestaurantNames] = useState({});
   const [mode, setMode] = useState("guided");
   const [entries, setEntries] = useState([]);
   const [text, setText] = useState("");
@@ -100,6 +107,12 @@ function App() {
   const bottom = useRef(null);
   const input = useRef(null);
   const busyRef = useRef(false);
+  const restaurantIds = new Set([
+    ...cart.items,
+    ...(preview?.cart.items ?? []),
+    ...(order?.cart.items ?? []),
+  ].map((item) => item.restaurant_id));
+  const restaurantQuery = new URLSearchParams([...restaurantIds].sort().map((id) => ["ids", id])).toString();
 
   function useToken(value) {
     if (value) sessionStorage.setItem("twiggy-token", value);
@@ -129,6 +142,17 @@ function App() {
       });
     return () => { active = false; };
   }, [token]);
+
+  useEffect(() => {
+    if (!token || !restaurantQuery) return;
+    let active = true;
+    api(`/api/restaurants/names?${restaurantQuery}`, { token }).then((names) => {
+      if (active) setRestaurantNames((current) => ({ ...current, ...names }));
+    }).catch(() => {
+      // Checkout stays usable if the catalog labels are temporarily unavailable.
+    });
+    return () => { active = false; };
+  }, [token, restaurantQuery]);
 
   useEffect(() => {
     if (!token || !profile || entries.length) return;
@@ -278,7 +302,10 @@ function App() {
           <AnimatePresence>
             {preview && <motion.section className="preview" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }}>
               <div className="preview-title"><h3>{preview.approval_step === 2 ? "Confirm again" : "Order preview"}</h3><strong>{money.format(preview.cart.total)}</strong></div>
-              <ul>{preview.cart.items.map((item) => <li key={item.dish_id}>{item.quantity} × {item.name}</li>)}</ul>
+              <ul>{preview.cart.items.map((item) => <li key={item.dish_id}>
+                {item.quantity} × {item.name}
+                {restaurantNames[item.restaurant_id] && <span className="muted"> · {restaurantNames[item.restaurant_id]}</span>}
+              </li>)}</ul>
               {preview.cart.eta_minutes && <p><Clock3 size={15} /> About {preview.cart.eta_minutes} min{preview.cart.eta_uses_city_center ? " from city centre estimate" : ""}</p>}
               {preview.above_budget && <p className="budget-note">Above your default budget</p>}
               <div className="preview-actions">
@@ -304,8 +331,8 @@ function App() {
             {profile.allergens.map((item) => <span className="pill peach" key={item}>No {label(item)}</span>)}
           </div>
         </section>
-        <CartPanel cart={cart} profile={profile} busy={busy} setQuantity={setQuantity} review={() => send({ action: "review" }, "Review my cart")} />
-        <Tracker order={order} />
+        <CartPanel cart={cart} profile={profile} restaurantNames={restaurantNames} busy={busy} setQuantity={setQuantity} review={() => send({ action: "review" }, "Review my cart")} />
+        <Tracker order={order} restaurantNames={restaurantNames} />
       </aside>
     </div>
     <nav className="mobile-tabs" aria-label="Workspace">

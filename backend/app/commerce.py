@@ -18,6 +18,13 @@ def search_restaurants(filters: Annotated[SearchFilters, Query()], database: Con
     return restaurant_search.search_restaurants(database, user_id, filters)
 
 
+@router.get("/restaurants/names")
+def restaurant_names(ids: Annotated[list[str], Query(min_length=1, max_length=120)],
+                     database: Connection, user_id: CurrentUser) -> dict[str, str]:
+    rows = database.execute("SELECT id, name FROM restaurants WHERE id = ANY(%s)", (ids,))
+    return {row["id"]: row["name"] for row in rows}
+
+
 @router.get("/restaurants/{restaurant_id}/menu")
 def get_menu(restaurant_id: str, database: Connection, user_id: CurrentUser) -> Menu:
     return restaurant_search.get_menu(database, user_id, restaurant_id)
