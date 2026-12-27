@@ -6,7 +6,7 @@ from backend.app.genie_intent import item_matches, parse_intent
 from backend.app.restaurant_search import CITY_CENTERS, travel_minutes
 
 QUESTION = re.compile(
-    r"^(?:what|which|where|when|how|is|are|does|do|can i see|(?:can|could|would) you (?:tell|compare|check|let me know)|"
+    r"^(?:what|which|where|when|how|is|are|does|do|can i (?:see|eat|have)|(?:can|could|would) you (?:tell|compare|check|let me know)|"
     r"tell me about|compare|list|show me the menu|and (?:the |what about )?)\b", re.I,
 )
 
@@ -52,6 +52,15 @@ def suggested_dish_answer(text: str, profile: dict, cards: list[dict], topic: di
     question = catalog_terms(text)
     if not cards or not QUESTION.search(question):
         return None
+    if re.fullmatch(r"(?:which (?:one|dish|option) (?:should i (?:pick|choose|get|go for)|would you (?:pick|choose|recommend))|"
+                    r"what would you (?:pick|choose|get))", question):
+        pick = cards[0]
+        answer = (f"I’d start by checking {pick['name']} from {pick['restaurant_name']}. It’s ₹{pick['price']:,} "
+                  f"with an estimated delivery of {pick['eta_minutes']} minutes.")
+        if profile["allergens"]:
+            answer += " Ask the restaurant to confirm ingredients and cross-contact before ordering."
+        return (answer + " If price or speed matters more, I can compare the picks on either.",
+                {"dish_id": pick["dish_id"], "city": profile["city"]})
     if re.search(r"\b(?:of (?:these|those|them)|among (?:these|those|them)|these options)\b", question):
         if re.search(r"\b(?:fastest|quickest|faster|sooner)\b", question):
             pick = min(cards, key=lambda dish: dish["eta_minutes"])
@@ -172,7 +181,7 @@ def catalog_answer(text: str, profile: dict, topic: dict, hint: str = "") -> tup
 
     facts = []
     seen = set()
-    allergens_question = re.search(r"\b(?:allergy|allergies|allergens?|peanuts?|dairy|gluten|soy|shellfish|safe|nuts?|eggs?|contains?)\b", question)
+    allergens_question = re.search(r"\b(?:allergy|allergies|allergens?|peanuts?|dairy|milk|gluten|soy|shellfish|safe|nuts?|eggs?|contains?|can i (?:eat|have))\b", question)
     diet_question = re.search(r"\b(?:veg|vegetarian|nonveg|non vegetarian|vegan|jain|eggetarian|diet)\b", question)
     eta_question = re.search(r"\b(?:eta|fast|fastest|soon|long|delivery|minutes)\b", question)
     if eta_question and city == profile["city"]:

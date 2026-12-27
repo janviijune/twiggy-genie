@@ -18,9 +18,9 @@ ALLERGENS = {
     "shellfish": r"shellfish|prawns?|shrimp", "fish": r"fish", "sesame": r"sesame(?: seeds)?",
 }
 ALLERGY_CLAUSE = re.compile(
-    r"(?<!not )\b(?:i(?:'m| am)\s+)?allergic to\s+(.+?)(?=[.!?]|[,;]?\s+(?:(?:and|but)\s+)?"
+    r"(?:\bi(?:'m| am)\s+|^(?:and\s+)?)allergic to\s+(.+?)(?=[.!?]|[,;]?\s+(?:(?:and|but)\s+)?"
     r"(?:(?:i (?:also )?)?(?:want|would like|need)|(?:(?:can|could|would) you )?"
-    r"(?:suggest|recommend|find|order|show)|get me)\b|$)", re.I,
+    r"(?:suggest|recommend|find|order|show)|what (?:can|should) i|give me|get me)\b|$)", re.I,
 )
 
 
@@ -59,6 +59,8 @@ def normalize_chat(text: str) -> str:
     text = re.sub(r"\b(?:foof|fodd|fod)\b", "food", text)
     text = re.sub(r"\b(?:spciy|spcy|spicey)\b", "spicy", text)
     text = re.sub(r"\b(?:somthing|somthng|someting|sumthing|smth)\b", "something", text)
+    text = re.sub(r"\b(?:allerguc|allergik|alergic|allergc)\b", "allergic", text)
+    text = re.sub(r"\b(?:suggesation|sugestion|suggestons)\b", "suggestions", text)
     return re.sub(r"\b(?:bdegt|budegt|buget|budgt|bugdet|bdget)\b", "budget", text)
 
 
@@ -66,6 +68,7 @@ def allergy_declaration(text: str) -> tuple[list[str], str]:
     text = normalize_chat(text)
     text = re.sub(r"\bi have (?:an? )?(?:food )?allerg(?:y|ies) to\b", "i am allergic to", text)
     text = re.sub(r"\bi have (?:an? )?([a-z][a-z -]{1,45}?) allerg(?:y|ies)\b", r"i am allergic to \1", text)
+    text = re.sub(r"^([a-z][a-z -]{1,35}) allergy([.!?]|$)", r"allergic to \1\2", text)
     allergies = []
     for clause in ALLERGY_CLAUSE.finditer(text):
         clause_text = re.sub(r"[()]", ",", clause[1])

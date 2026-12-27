@@ -25,9 +25,9 @@
 ## Three-line description
 
 ```text
-Twiggy Genie lets you order from a food catalog through chat or eight MCP tools.
-FastAPI, React, and Neon share transaction-backed diet, allergen, and checkout rules.
-I’d expand the catalog and improve real-address ETA coverage next.
+Twiggy Genie recommends dishes and pairings through conversational chat and supports ordering over eight MCP tools.
+Gemini, FastAPI, React, and Neon combine catalog-backed recommendations with persistent allergy filters and explicit checkout approval.
+I’d add restaurant-verified ingredient and cross-contact data next.
 ```
 
 ## Walkthrough practice

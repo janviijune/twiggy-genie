@@ -24,8 +24,9 @@ from backend.app.checkout import preview_order as checkout_preview, set_quantity
 from backend.app.database import database_session
 from backend.app.food_rules import ALLERGY_NOTE, untracked_allergens
 from backend.app.genie_catalog import catalog_answer, catalog_names, catalog_terms, catalog_vocabulary, is_catalog_question, suggested_dish_answer
+from backend.app.genie_dialogue import allergy_help, is_general_food_question, is_small_talk, safe_conversational_text
 from backend.app.genie_intent import DESSERT_NAMES, Intent, allergy_declaration, item_matches, parse_intent, refine_suggestions, search_follow_up
-from backend.app.genie_model import model_search
+from backend.app.genie_model import model_advice, model_opening, model_search
 from backend.app.genie_recommend import ROLE_LABELS, dish_base, find_pairings, preparation_idea, protein_ingredient, role_match, role_reason
 from backend.app.restaurant_search import SearchFilters, get_customer, search_restaurants, travel_minutes
 
@@ -122,6 +123,13 @@ def add_combo(user_id: UUID, combo: dict, intent: Intent) -> dict:
 
 def packet(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def record_reply_usage(metrics: dict, usage: dict):
+    metrics["model"] = usage["model"]
+    for field in ("input_tokens", "output_tokens", "estimated_cost_usd"):
+        before, extra = metrics.get(field, 0), usage[field]
+        metrics[field] = None if before is None or extra is None else before + extra
 
 
 @asynccontextmanager
@@ -256,7 +264,8 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             clear_preview()
             state.pop("suggestions", None)
             state.pop("combinations", None)
-            note = "I’ll keep " + ", ".join(name.replace("_", " ") for name in declared) + " out of our picks. "
+            names = ", ".join("milk and dairy" if name == "dairy" else name.replace("_", " ") for name in declared)
+            note = f"Thanks for telling me. I’ve saved {names} as something to avoid. "
             text = remaining_text
 
     async def pair_options(intent, cart, result, *, fixed=None, slot=None, wanted="", exclude=(), rank=""):
@@ -295,7 +304,8 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
     async def interpret(context):
         try:
             catalog = await run_in_threadpool(catalog_vocabulary, profile["city"])
-            args, usage = await model_search(text, profile["city"], profile["diet"], catalog=catalog, context=context)
+            args, usage = await model_search(text, profile["city"], profile["diet"], catalog=catalog,
+                                             context={**context, "recent_turns": state.get("recent_turns", [])})
             metrics.update(mode="gemini", **usage)
             return args
         except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError):
@@ -394,6 +404,25 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         return "I can look up dishes, prices, restaurant hours and allergen tags, or find something that fits your taste and budget. What would you like to try?"
     if action == "message" and re.fullmatch(r"(?:thanks|thank you|thanks genie)[!. ]*", text, re.I):
         return "You’re welcome!"
+    if action == "message":
+        help_message = allergy_help(text, profile["allergens"])
+        if help_message:
+            emit("replies", {"items": ["Suggest some dishes", "Something spicy", "Find a light meal"]})
+            return note + help_message
+        if is_small_talk(text) or is_general_food_question(text):
+            if os.getenv("GEMINI_API_KEY"):
+                try:
+                    reply, usage = await model_advice(text, state.get("recent_turns", []), profile["allergens"])
+                    record_reply_usage(metrics, usage)
+                    if safe_conversational_text(reply, allergies=profile["allergens"]):
+                        metrics["reply_mode"] = "gemini"
+                        return reply
+                    metrics["reply_mode"] = "guided_fallback"
+                except (httpx.HTTPError, ValueError, KeyError, IndexError, AttributeError, TypeError):
+                    metrics.update(reply_mode="guided_fallback", estimated_cost_usd=None)
+            if is_small_talk(text):
+                emit("replies", {"items": ["What’s good?", "Suggest a spicy and sweet pairing"]})
+                return "I’m Genie, your food companion. What kind of meal are you in the mood for today?"
     saved = state.get("suggestions", {})
     shown = saved.get("items", [])
     search_context = state.get("search_context", saved.get("intent"))
@@ -480,16 +509,14 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         return "Hey! Tell me what you’re craving. I can find something spicy, quick, or within your budget."
 
     previous = Intent(**search_context) if search_context else None
-    if declared and not text and not previous:
-        return note + ALLERGY_NOTE + " What are you craving?"
     follow_up = search_follow_up(text)
     if follow_up and not previous:
         emit("outcome", {"kind": "clarify"})
         return "What dish or kind of food should I look for?"
     refined = refine_suggestions(text, previous) if previous else None
     intent = refined or parse_intent(text, profile)
-    if declared and not text and previous:
-        intent = replace(previous, browse=True)
+    if declared and (not text or re.fullmatch(r"(?:what (?:can|should) i (?:eat|order)|(?:give me )?suggestions)[?! ]*", text)):
+        intent = replace(previous, browse=True) if previous else Intent(browse=True)
         refined = intent
     elif previous and re.match(r"^(?:but )?(?:i )?(?:also|too|and)\b", text, re.I) and intent.dessert and previous.spice:
         intent = replace(previous, pairing=("spicy", "dessert"), dessert=True, browse=True,
@@ -550,6 +577,13 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
         model_args = await interpret({"search": search_context, "shown": shown})
     question = model_args.pop("question", "")
     model_follow_up = model_args.pop("follow_up", "")
+    reply = model_args.pop("reply", "")
+    if (reply and not profile["allergens"] and not (intent.restaurant or intent.cuisine or intent.dessert or intent.spice
+            or intent.total is not None or intent.pairing or model_args.get("q"))
+            and not re.search(r"\b(?:order|add|buy|cart|checkout|track|cancel|get me)\b", text, re.I)
+            and safe_conversational_text(reply)):
+        metrics["reply_mode"] = "gemini"
+        return reply
     roles = model_args.pop("pairing", [])
     if (not intent.pairing and len(roles) == 2 and all(role in ROLE_LABELS and role != "named" for role in roles)):
         intent.pairing = tuple(roles)
@@ -713,6 +747,10 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
             emit("replies", {"items": ["What restaurants are open?", "Suggest some dishes"]})
             return "That restaurant isn’t orderable for this search. I can show open restaurants or look for a similar meal nearby."
         if intent.dessert:
+            if "dairy" in profile["allergens"]:
+                emit("replies", {"items": ["Find a light meal", "What should I ask the restaurant?"]})
+                return ("I couldn’t find a dessert within these filters. " + preparation_idea(intent, profile["allergens"])
+                        + " That’s an idea to ask about. I can also help you find a light meal from the menu.")
             return "I couldn’t find a dessert within these filters. One idea is a smaller sweet course. This menu has fixed portions, so I can check what’s available at another budget."
         if intent.spice and intent.total is not None:
             return f"I couldn’t find a spicy option within ₹{intent.total:,} that fits your preferences. What budget should I try?"
@@ -737,10 +775,18 @@ async def assistant_turn(turn: Turn, state: dict, profile: dict, call, emit, per
                                 "cart_total": cart["total"], "exclude": sorted(exclude)}
         state.pop("catalog_topic", None)
         emit("suggestions", {"items": picks})
-        emit("replies", {"items": ["Something cheaper", "Something faster", "More options"]})
+        replies = ["Something cheaper", "Something faster", "More options"]
+        if profile["allergens"]:
+            replies = ["What should I ask the restaurant?", *replies[:2]] if declared else replies
+        emit("replies", {"items": replies})
         if alternate:
             return alternate + " You can pick one below or change what I’m looking for."
         pick = picks[0]
+        if declared:
+            options = "\n".join(f"• {card['name']} from {card['restaurant_name']} — ₹{card['price']:,}" for card in picks[:2])
+            return (f"{note}I’d start by checking these menu options. Their listed tags and dish names "
+                    f"didn’t flag your saved allergens.\n\n{options}\n\n"
+                    f"{ALLERGY_NOTE} Want help writing a quick question to the restaurant?")
         if follow_up == "any_budget":
             opening = "With the budget cap removed, I’d suggest"
         else:
@@ -801,6 +847,12 @@ async def chat(turn: Turn, request: Request, user_id: CurrentUser,
                 async with locks[user_id.int % len(locks)]:
                     state = await run_in_threadpool(read_state, user_id)
                     profile = await run_in_threadpool(chat_profile, user_id)
+                    recommendations = {}
+
+                    def emit_turn(event: str, data: dict):
+                        if event in {"suggestions", "combinations"}:
+                            recommendations.update(kind=event, count=len(data["items"]))
+                        emit(event, data)
 
                     async def persist():
                         await run_in_threadpool(save_state, user_id, state)
@@ -830,9 +882,25 @@ async def chat(turn: Turn, request: Request, user_id: CurrentUser,
                             return data
 
                         try:
-                            answer = await assistant_turn(turn, state, profile, call, emit, persist, metrics, user_id)
+                            answer = await assistant_turn(turn, state, profile, call, emit_turn, persist, metrics, user_id)
                         except ToolFailure as error:
                             answer = str(error)
+                        if turn.action == "message" and recommendations.get("count") and os.getenv("GEMINI_API_KEY"):
+                            try:
+                                opening, usage = await model_opening(turn.text, {
+                                    **recommendations, "recent_turns": state.get("recent_turns", []),
+                                })
+                                record_reply_usage(metrics, usage)
+                                if safe_conversational_text(opening, opening=True):
+                                    metrics["reply_mode"] = "gemini"
+                                    answer = f"{opening}\n\n{answer}"
+                                else:
+                                    metrics["reply_mode"] = "guided_fallback"
+                            except (httpx.HTTPError, ValueError, KeyError, IndexError, AttributeError, TypeError):
+                                metrics.update(reply_mode="guided_fallback", estimated_cost_usd=None)
+                        if turn.action == "message" and turn.text:
+                            history = state.get("recent_turns", [])[-3:]
+                            state["recent_turns"] = [*history, {"user": turn.text[:260], "assistant": answer[:350]}]
                         await persist()
                         emit("message", {"text": answer})
             except Exception:

@@ -14,6 +14,8 @@ Say “any budget” to remove the cap from the current search, including after 
 
 Try “spicy and sweet,” then **Swap this dish** to change one course before selecting **Add both**. Genie checks the combined cart total and presents an order preview. You can declare allergies in chat, including several at once. They apply to suggestions and checkout until you say “clear chat allergies.” That command leaves profile allergies in place. Allergen tags cannot establish how a restaurant handles cross-contact. Genie holds back selectable recommendations when the catalog cannot verify a declared allergen.
 
+Try “I’m allergic to milk” to see options worth checking, then **What should I ask the restaurant?** for a message you can copy. Ask “Which one should I go for?” to compare against the current picks. Gemini can also answer general cooking questions and write a conversational opening. Menu facts and allergy checks still come from the app. Genie keeps a short recent chat context to respond to follow-ups.
+
 See [the pairing and allergy upgrade notes](GENIE_UPGRADE.md) for the intent audit, catalog limits, modified files, and validation commands.
 
 Try “order a dosa,” then “make it two,” and confirm the updated preview. The tracker runs through five simulated delivery stages.
