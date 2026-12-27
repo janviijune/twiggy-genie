@@ -2,7 +2,7 @@
 
 Order from a simulated food catalog through Genie chat or an MCP-capable client. FastAPI serves the browser UI, REST API, and MCP endpoint from one deployment. [Live Railway app](https://twiggy-genie-production-8be2be18.up.railway.app/)
 
-## Try it
+## Try it and test sign-in
 
 Choose **Try a demo** for a temporary vegetarian Bengaluru profile. The demo mints a fresh bearer, so each visitor gets a separate cart. To test email login, choose **Create an account**, enter your own test credentials, sign out from **Profile**, and sign back in. The app does not ship shared passwords.
 
@@ -32,7 +32,7 @@ npm --prefix frontend run build
 cp -n .env.example .env
 ```
 
-Set `DATABASE_URL` in the local `.env`. In production, set it under Railway Variables. Set `GEMINI_API_KEY` to enable Gemini function calling. A missing key uses the guided engine. An optional `GEMINI_MODEL` overrides the default model alias. Keep credentials out of Git and chat.
+Use [`.env.example`](.env.example) as the configuration template. Set `DATABASE_URL` in the local `.env`. In production, set it under Railway Variables. Set `GEMINI_API_KEY` to enable Gemini function calling. A missing key uses the guided engine. An optional `GEMINI_MODEL` overrides the default model alias. Keep credentials out of Git and chat.
 
 ```sh
 .venv/bin/python -m uvicorn backend.app.main:app --host 127.0.0.1 --port 3000
@@ -63,6 +63,8 @@ base=https://twiggy-genie-production-8be2be18.up.railway.app
 .venv/bin/python scripts/smoke_phase5.py "$base"
 .venv/bin/python scripts/smoke_phase6.py "$base"
 .venv/bin/python scripts/smoke_suggestions.py "$base"
+.venv/bin/python scripts/smoke_pairings.py "$base"
+.venv/bin/python scripts/smoke_dialogue.py "$base" --gemini
 .venv/bin/python scripts/eval_genie.py "$base" --output eval-result.json
 ```
 
@@ -85,9 +87,10 @@ Gemini handled the search-planning step on 25 intents. 17 used a guided step, in
 | Auth, profiles, and eval tokens | Implemented |
 | Catalog, cart, checkout, and simulator | Implemented |
 | Eight bearer-authenticated MCP tools | Implemented |
-| Tabbed mobile UI, chat, tool trace, approval, and order SSE | Implemented |
-| Gemini search planning | Live. Real Gemini function calls were observed in the Railway eval. |
-| Memory, Hinglish, and voice | Outside this submission |
+| Responsive UI, chat, tool trace, approval, and order SSE | Implemented |
+| Recent chat context, pairing swaps, and chat-declared allergies | Implemented |
+| Gemini search planning and conversational replies | Live. The Railway eval exercised Gemini function calling. |
+| Hinglish and voice | Outside this submission |
 
 ## AI usage log
 
